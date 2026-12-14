@@ -118,21 +118,59 @@ def precheck(spec: UploadSpec) -> list[str]:
     return problems
 
 
-def compare_readback(spec: UploadSpec, observed: dict) -> list[str]:
-    """One line per difference between the spec and what Studio shows after saving."""
-    lines = []
-    if observed.get("title") != spec.title:
-        lines.append(f"title is '{observed.get('title')}', expected '{spec.title}'")
+def wanted_visibility(spec: UploadSpec) -> str:
+    """The visibility the spec asks for, as a phrase: 'unlisted', or 'scheduled public at <time>'."""
+    if spec.publish_at is not None:
+        return f"scheduled public at {spec.publish_at.isoformat()}"
+    return spec.visibility or "public"
+
+
+def retry_advice(spec: UploadSpec) -> str:
+    """How to finish the visibility later: edit_yt_video sets private, unlisted or public (and
+    finishes a draft), but not a schedule."""
+    if spec.publish_at is not None:
+        return "set the schedule in Studio's Visibility dialog in a few minutes (edit_yt_video cannot schedule)"
+    return f"call edit_yt_video with visibility='{spec.visibility or 'public'}' in a few minutes"
+
+
+def visibility_problem(spec: UploadSpec, observed: dict, save_result: str | None = None) -> str | None:
+    """Why the video does not have the requested visibility, in words that say what it has now
+    and how to finish; None when it does. `save_result` is what the wizard's Save ended in."""
+    seen = observed.get("visibility")
+    wanted = wanted_visibility(spec)
+    if save_result in (SAVED_PRIVATE, STUCK_DRAFT):
+        now = "an unfinished draft" if seen == DRAFT or save_result == STUCK_DRAFT else "a private video"
+        return (
+            f"visibility not applied: Studio is still checking this video's content and would not "
+            f"publish it as {wanted}; it is now {now} (never published, never click 'Publish anyway'); "
+            f"{retry_advice(spec)}"
+        )
+    if seen == DRAFT:
+        return (
+            f"visibility not applied: the video is an unfinished draft, expected {wanted}; "
+            f"Studio's upload was not completed; {retry_advice(spec)}, or open it in Studio and choose Edit draft"
+        )
     if spec.publish_at is not None:
         seen_at = observed.get("publish_at")
         same_minute = seen_at is not None and seen_at.replace(second=0, microsecond=0) == spec.publish_at.replace(
             second=0, microsecond=0
         )
-        if observed.get("visibility") != "scheduled" or not same_minute:
-            seen = f"{observed.get('visibility')}" + (f" at {seen_at.isoformat()}" if seen_at else "")
-            lines.append(f"schedule is {seen}, expected public at {spec.publish_at.isoformat()}")
-    elif observed.get("visibility") != spec.visibility:
-        lines.append(f"visibility is {observed.get('visibility')}, expected {spec.visibility}")
+        if seen != "scheduled" or not same_minute:
+            now = f"{seen}" + (f" at {seen_at.isoformat()}" if seen_at else "")
+            return f"schedule is {now}, expected public at {spec.publish_at.isoformat()}"
+    elif seen != spec.visibility:
+        return f"visibility is {seen}, expected {spec.visibility}"
+    return None
+
+
+def compare_readback(spec: UploadSpec, observed: dict, save_result: str | None = None) -> list[str]:
+    """One line per difference between the spec and what Studio shows after saving."""
+    lines = []
+    if observed.get("title") != spec.title:
+        lines.append(f"title is '{observed.get('title')}', expected '{spec.title}'")
+    problem = visibility_problem(spec, observed, save_result)
+    if problem:
+        lines.append(problem)
     if spec.captions_path is not None and spec.captions_language not in observed.get("caption_languages", []):
         lines.append(f"caption track '{spec.captions_language}' is missing")
     return lines
@@ -227,6 +265,68 @@ def dismiss_still_checking(page) -> None:
     dialog.wait_for(state="hidden")
 
 
+# The upload wizard's Save (Publish, Schedule) button. Studio answers it with the dialog above
+# while the video's checks run. Dismiss it ('Got it') and Save again every _CHECKING_RETRY_MS for
+# up to _CHECKING_WINDOW_MS: checks usually finish in minutes, so a normal upload ends with the
+# visibility asked for. When the window runs out, Save as private instead, so the video is a
+# complete private video rather than an unfinished draft. 'Publish anyway' is never clicked.
+SAVED = "saved"  # the wizard accepted the Save (the read-back is what proves it)
+SAVED_PRIVATE = "private"  # checks outlasted the window: the video was saved as private instead
+STUCK_DRAFT = "draft"  # not even the private Save closed the wizard: the video is an unfinished draft
+_DONE_BUTTON = "#done-button"
+_PRIVATE_RADIO = "tp-yt-paper-radio-button[name='PRIVATE']"
+_SAVE_SETTLE_MS = 15_000
+_CHECKING_RETRY_MS = 25_000
+_CHECKING_WINDOW_MS = 8 * 60_000
+
+
+def _settle_after_save(page) -> tuple[bool, int]:
+    """(dialog came up, ms spent) after clicking Save. Ends at the dialog, or when the Save
+    button is gone (the wizard closed); if neither shows in time the read-back judges."""
+    spent = 0
+    while spent < _SAVE_SETTLE_MS:
+        if still_checking_visible(page):
+            return True, spent
+        if not page.locator(_DONE_BUTTON).first.is_visible():
+            return False, spent
+        page.wait_for_timeout(_SAVE_POLL_MS)
+        spent += _SAVE_POLL_MS
+    return False, spent
+
+
+def save_wizard(page) -> str:
+    """Click the Visibility step's Save and ride out 'still checking your content'.
+    Returns SAVED, SAVED_PRIVATE or STUCK_DRAFT."""
+    waited = 0
+    while True:
+        page.locator(_DONE_BUTTON).first.click()
+        checking, spent = _settle_after_save(page)
+        waited += spent
+        if not checking:
+            return SAVED
+        dismiss_still_checking(page)
+        logger.info(f"studio is still checking the video; saving again in {_CHECKING_RETRY_MS // 1000}s")
+        if waited + _CHECKING_RETRY_MS > _CHECKING_WINDOW_MS:
+            return _save_as_private(page)
+        page.wait_for_timeout(_CHECKING_RETRY_MS)
+        waited += _CHECKING_RETRY_MS
+
+
+def _save_as_private(page) -> str:
+    """Complete the wizard with Private, which publishes nothing and so is never questioned."""
+    try:
+        page.locator(_PRIVATE_RADIO).first.click()
+        page.locator(_DONE_BUTTON).first.click()
+        checking, _ = _settle_after_save(page)
+        if checking:
+            dismiss_still_checking(page)
+            return STUCK_DRAFT
+        return SAVED_PRIVATE
+    except Exception as error:
+        logger.warning(f"could not save the video as private: {error}")
+        return STUCK_DRAFT
+
+
 def wait_until_saved(page, saved_js: str, timeout_ms: int) -> None:
     """Wait until the page expression `saved_js` is true (Save is disabled again). Raises
     StillChecking if Studio's dialog appears first, as it does when the save would publish."""
@@ -244,11 +344,30 @@ def visibility_word(text: str) -> str | None:
     return next((v for v in ("scheduled", "unlisted", "private", "public") if v in lowered), None)
 
 
+VISIBILITY_BLOCK = "ytcp-video-metadata-visibility"
+# A draft is an upload whose wizard was never finished. Its Video details page has no Visibility
+# block, only this banner and an 'Edit draft' button that reopens the wizard.
+DRAFT = "draft"
+DRAFT_BANNER_TEXT = "This video is in a draft state"
+EDIT_DRAFT_TEXT = "Edit draft"
+
+
+def is_draft_page(page, timeout_ms: int = _STEP_TIMEOUT_MS) -> bool:
+    """True when the open Video details page is a draft's. Waits for whichever of the draft
+    banner and the Visibility block renders first."""
+    banner = page.get_by_text(DRAFT_BANNER_TEXT).first
+    page.locator(VISIBILITY_BLOCK).first.or_(banner).first.wait_for(state="visible", timeout=timeout_ms)
+    return banner.is_visible()
+
+
 def read_edit_page(page, timeout_ms: int = _STEP_TIMEOUT_MS) -> tuple[str, str | None, str]:
-    """(title, visibility word, visibility block text) from an open video edit page."""
+    """(title, visibility word, visibility block text) from an open video edit page. A draft has
+    no visibility block: its visibility word is 'draft'."""
     title_box = page.locator("#title-textarea #textbox").first
     title_box.wait_for(state="visible", timeout=timeout_ms)
-    block = page.locator("ytcp-video-metadata-visibility").first
+    if is_draft_page(page, timeout_ms):
+        return title_box.inner_text().strip(), DRAFT, ""
+    block = page.locator(VISIBILITY_BLOCK).first
     # The block renders its value after the title; wait for a visibility word.
     page.wait_for_function(
         """(el) => /public|private|unlisted|scheduled/i.test(el.innerText.replace(/^\\s*Visibility/i, ''))""",
@@ -260,6 +379,9 @@ def read_edit_page(page, timeout_ms: int = _STEP_TIMEOUT_MS) -> tuple[str, str |
 
 
 class StudioBackend:
+    _save_result: str | None = None  # what the wizard's Save ended in (SAVED, SAVED_PRIVATE, STUCK_DRAFT)
+    _observed: dict = {}  # what the read-back saw
+
     def __init__(self, config: UploadConfig, *, now: Callable[[], datetime] = datetime.now):
         self.config = config
         self.now = now
@@ -348,6 +470,8 @@ class StudioBackend:
         self._video_id: str | None = None
         self._is_short: bool | None = None
         self._watch_url: str | None = None
+        self._save_result: str | None = None
+        self._observed: dict = {}
         step = "open Studio"
         try:
             for step, run in self._steps(spec):
@@ -360,11 +484,16 @@ class StudioBackend:
             text = str(error).strip()
             first_line = text.splitlines()[0] if text else type(error).__name__
             outcome = failure_outcome(self._video_id, f"{step}: {first_line}", evidence)
+            if self._save_result in (SAVED_PRIVATE, STUCK_DRAFT):
+                # The read-back failed, but what the save ended in is known: say it first.
+                outcome.problems.insert(0, visibility_problem(spec, {}, self._save_result))
             self._fill_links(outcome)
             return outcome
         outcome = UploadOutcome(status="needs_attention" if mismatches else "done", problems=mismatches)
         self._fill_links(outcome)
         outcome.applied = self._applied(spec)
+        if visibility_problem(spec, self._observed, self._save_result):
+            outcome.applied.pop("schedule" if spec.publish_at is not None else "visibility", None)
         info = probe_video(spec.video_path)
         if info:
             outcome.warnings.append(describe(info))
@@ -534,8 +663,9 @@ class StudioBackend:
         self._watch_url = href
 
     def _save(self, page) -> None:
-        page.locator("#done-button").click()
-        page.wait_for_timeout(5000)
+        """Save the wizard; if Studio is still checking the content, retry for a few minutes
+        and then fall back to a private save (see save_wizard)."""
+        self._save_result = save_wizard(page)
 
     def _read_back(self, context, spec: UploadSpec) -> list[str]:
         """Reopen the saved video in Studio and compare title, visibility or schedule, and captions."""
@@ -552,6 +682,7 @@ class StudioBackend:
                 "publish_at": _parse_schedule(visibility_text),
                 "caption_languages": [],
             }
+            self._observed = observed
             if visibility == "scheduled" and observed["publish_at"] is None:
                 # The edit page says only "Scheduled"; the date and time are in its
                 # visibility dialog. Read them and close it without saving.
@@ -571,6 +702,6 @@ class StudioBackend:
                     found = re.match(r"^\s*(.+?) \(video language\)\s*$", line)
                     if found and found.group(1) in labels:
                         observed["caption_languages"].append(labels[found.group(1)])
-            return compare_readback(spec, observed)
+            return compare_readback(spec, observed, self._save_result)
         finally:
             page.close()

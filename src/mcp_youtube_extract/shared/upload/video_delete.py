@@ -87,6 +87,8 @@ def format_preview(spec: VideoDeleteSpec, details: VideoDetails, problems: list[
             f"Visibility: {details.visibility or 'unknown'}",
             f"Views: {'unknown' if details.views is None else f'{details.views:,}'}",
         ]
+        if details.visibility == "draft":
+            lines.append("This is an unfinished draft: its upload was never completed, so it was never published.")
     if problems:
         lines += ["", "Cannot delete:"] + [f"- {p}" for p in problems]
     else:

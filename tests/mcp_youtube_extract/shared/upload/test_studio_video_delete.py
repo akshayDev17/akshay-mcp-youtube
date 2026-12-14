@@ -64,6 +64,20 @@ def test_read_details_of_an_own_video_adds_the_visibility(monkeypatch, spec):
     assert reads.calls == [f"watch {VIDEO}", f"open {VIDEO}", "read edit page"]
 
 
+def test_read_details_of_a_draft_shows_visibility_draft_with_title_and_views(monkeypatch, spec):
+    # a draft's Details page has no Visibility block: read_edit_page reports 'draft', not a timeout
+    Reads(monkeypatch, OWN, edit=("My video", "draft", ""))
+    details = svd.read_video_details(object(), spec)
+    assert details == VideoDetails(VIDEO, title="My video", visibility="draft", views=1234, channel_id=MAIN)
+    assert details.problem is None
+
+
+def test_preview_of_a_draft_has_no_problems(monkeypatch, spec, cfg, studio_page):
+    Reads(monkeypatch, OWN, edit=("My video", "draft", ""))
+    details, problems = svd.preview(spec, cfg, lambda: NOW)
+    assert problems == [] and details.visibility == "draft"
+
+
 def test_read_details_of_another_channels_video_never_opens_studio(monkeypatch, spec):
     reads = Reads(monkeypatch, FOREIGN)
     details = svd.read_video_details(object(), spec)
@@ -235,6 +249,15 @@ def test_deletes_through_the_dialog_and_confirms_the_video_is_gone(monkeypatch, 
     assert outcome.applied == {"deleted": "'My video' [private], 0 views"}
     assert page.clicks == ["#overflow-menu-button", svd._DELETE_ITEM, "#confirm-checkbox", "#confirm-button"]
     assert steps.calls[:3] == ["read details", f"open {VIDEO}", "read edit page"]
+
+
+def test_a_draft_is_deleted_like_any_video_and_reported_as_a_draft(monkeypatch, spec, cfg):
+    draft = VideoDetails(VIDEO, title="My video", visibility="draft", views=0, channel_id=MAIN)
+    DeleteSteps(monkeypatch, GONE, details=draft)
+    page = FakePage()
+    outcome = run(page, spec, cfg)
+    assert outcome.status == "done" and outcome.applied == {"deleted": "'My video' [draft], 0 views"}
+    assert page.clicks == ["#overflow-menu-button", svd._DELETE_ITEM, "#confirm-checkbox", "#confirm-button"]
 
 
 def test_polls_until_the_watch_page_shows_the_video_gone(monkeypatch, spec, cfg):
