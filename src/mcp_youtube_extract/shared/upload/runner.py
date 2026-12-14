@@ -19,10 +19,13 @@ from .backend import Backend, UploadOutcome, failure_outcome
 from .config import UploadConfig
 from .edit import build_edit_spec
 from .jobs import Job, JobStore
+from . import playlist_manage, video_delete
 from .playlist import build_playlist_spec, format_outcome, format_preview
 from .spec import UploadSpec, build_spec, check_publish_at
 
 logger = get_logger(__name__)
+
+_MANAGE_KINDS = ("video_delete", "playlist_edit", "playlist_delete")
 
 GAP_MIN_S = 60
 GAP_MAX_S = 600
@@ -81,7 +84,14 @@ class JobRunner:
                 self._changed.wait(remaining)
 
     def resume(self, job_id: str) -> Job:
+        """Re-run a finished upload or edit job's failed or interrupted entries. A delete or
+        a playlist edit is never re-run on its own: its target may already be gone or changed."""
         job = self.get(job_id)
+        if job.kind in _MANAGE_KINDS:
+            raise ValueError(
+                f"job {job_id} is a {job.kind.replace('_', ' ')} job; those are not resumed. "
+                "Call the tool again (with preview=true first) to redo it."
+            )
         if not job.finished:
             return job
         for entry in job.entries:
@@ -134,6 +144,12 @@ class JobRunner:
             try:
                 if job.kind == "playlist":
                     self._run_playlist(job, entry)
+                elif job.kind == "video_delete":
+                    self._run_video_delete(job, entry)
+                elif job.kind == "playlist_edit":
+                    self._run_playlist_edit(job, entry)
+                elif job.kind == "playlist_delete":
+                    self._run_playlist_delete(job, entry)
                 else:
                     attempted = self._run_entry(job, entry, attempted) or attempted
             except Exception as error:
@@ -224,6 +240,70 @@ class JobRunner:
                 outcome = self.backend.create_playlist(spec)
                 entry.state, entry.problems, entry.evidence = outcome.status, outcome.problems, outcome.evidence
                 entry.report = format_outcome(spec, outcome)
+
+    def _signed_in(self, job: Job, entry, channel) -> bool:
+        """Make sure the channel's session is ready (call with the upload lock held); on
+        failure the entry is failed with the reason."""
+        reason = self.backend.ensure_session(channel, self._on_state(job))
+        if reason:
+            entry.state = "failed"
+            entry.problems = [f"the channel '{channel.name}' is not signed in: {reason}"]
+            return False
+        job.state, job.message = "running", None
+        entry.state = "editing"
+        self._save(job)
+        return True
+
+    def _run_video_delete(self, job: Job, entry) -> None:
+        spec, problems = video_delete.build_video_delete_spec(entry.params, self.config)
+        if spec is None:
+            entry.state, entry.problems = "failed", problems
+            return
+        with self._upload_lock(job):
+            if not self._signed_in(job, entry, spec.channel):
+                return
+            if entry.params.get("preview"):
+                details, problems = self.backend.preview_delete_video(spec)
+                entry.state, entry.problems = ("failed" if problems else "done"), problems
+                entry.report = video_delete.format_preview(spec, details, problems)
+            else:
+                outcome = self.backend.delete_video(spec)
+                entry.state, entry.problems, entry.evidence = outcome.status, outcome.problems, outcome.evidence
+                entry.report = video_delete.format_outcome(spec, outcome)
+
+    def _run_playlist_edit(self, job: Job, entry) -> None:
+        spec, problems = playlist_manage.build_playlist_edit_spec(entry.params, self.config)
+        if spec is None:
+            entry.state, entry.problems = "failed", problems
+            return
+        with self._upload_lock(job):
+            if not self._signed_in(job, entry, spec.channel):
+                return
+            if entry.params.get("preview"):
+                preview = self.backend.preview_edit_playlist(spec)
+                entry.state, entry.problems = ("failed" if preview.problems else "done"), preview.problems
+                entry.report = playlist_manage.format_edit_preview(spec, preview)
+            else:
+                before, outcome = self.backend.edit_playlist(spec)
+                entry.state, entry.problems, entry.evidence = outcome.status, outcome.problems, outcome.evidence
+                entry.report = playlist_manage.format_edit_outcome(spec, before, outcome)
+
+    def _run_playlist_delete(self, job: Job, entry) -> None:
+        spec, problems = playlist_manage.build_playlist_delete_spec(entry.params, self.config)
+        if spec is None:
+            entry.state, entry.problems = "failed", problems
+            return
+        with self._upload_lock(job):
+            if not self._signed_in(job, entry, spec.channel):
+                return
+            if entry.params.get("preview"):
+                info, problems = self.backend.preview_delete_playlist(spec)
+                entry.state, entry.problems = ("failed" if problems else "done"), problems
+                entry.report = playlist_manage.format_delete_preview(spec, info, problems)
+            else:
+                info, outcome = self.backend.delete_playlist(spec)
+                entry.state, entry.problems, entry.evidence = outcome.status, outcome.problems, outcome.evidence
+                entry.report = playlist_manage.format_delete_outcome(spec, info, outcome)
 
     def _upload_lock(self, job: Job):
         """An exclusive lock shared by every server process using this home, so uploads

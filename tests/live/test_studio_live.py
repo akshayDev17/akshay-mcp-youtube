@@ -138,3 +138,113 @@ def test_live_edit_every_field(tmp_path):
     print(f"\nLIVE EDIT {outcome.status}: {outcome.applied} {outcome.problems} {outcome.evidence}")
     assert outcome.status == "done", outcome.problems
     assert set(outcome.applied) == {"title", "description", "thumbnail", "captions"}
+
+
+# -- editing and deleting what the tests themselves created --------------------------------
+#
+# These tests touch only the private videos and the playlist they create, and delete them
+# afterwards with the delete tools; they never name an item that already exists on the
+# channel. 'public' visibility is not exercised live: it would notify the channel's
+# subscribers; it is covered by unit tests.
+
+
+def _delete_video_live(backend, cfg, video_id):
+    from mcp_youtube_extract.shared.upload.video_delete import build_video_delete_spec
+
+    spec, problems = build_video_delete_spec({"video_id": video_id}, cfg)
+    assert spec is not None, problems
+    return backend.delete_video(spec)
+
+
+def test_live_refuses_ids_of_other_channels_and_unknown_playlists():
+    """Read-only: nothing is changed or deleted."""
+    from mcp_youtube_extract.shared.upload.playlist_manage import build_playlist_delete_spec
+    from mcp_youtube_extract.shared.upload.studio import StudioBackend
+    from mcp_youtube_extract.shared.upload.video_delete import build_video_delete_spec
+
+    cfg = load_config()
+    backend = StudioBackend(cfg)
+    spec, _ = build_video_delete_spec({"video_id": "dQw4w9WgXcQ"}, cfg)  # someone else's public video
+    details, problems = backend.preview_delete_video(spec)
+    assert any("belongs to channel" in p for p in problems), problems
+    spec, _ = build_playlist_delete_spec({"playlist": "live test no such playlist"}, cfg)
+    info, problems = backend.preview_delete_playlist(spec)
+    assert info is None and any("neither the id nor the exact name" in p for p in problems), problems
+
+
+def test_live_edit_delete_lifecycle(tmp_path):
+    """Uploads three private videos, then: changes one's visibility, creates a playlist, edits
+    its name, description, visibility, membership and order, deletes the playlist (the videos
+    must remain) and deletes the videos. Everything it made is deleted in the end, even on failure."""
+    from datetime import datetime
+
+    from mcp_youtube_extract.shared.upload.edit import build_edit_spec
+    from mcp_youtube_extract.shared.upload.playlist import build_playlist_spec
+    from mcp_youtube_extract.shared.upload.playlist_manage import (
+        build_playlist_delete_spec,
+        build_playlist_edit_spec,
+    )
+    from mcp_youtube_extract.shared.upload.studio import StudioBackend
+
+    cfg = load_config()
+    backend = StudioBackend(cfg)
+    stamp = datetime.now().strftime("%H%M%S")
+    created_videos, playlist_name = [], f"live test playlist {stamp}"
+    playlist_ref = playlist_name  # what names the test's playlist now; None once it is deleted
+    try:
+        for label in "ABC":
+            outcome = upload_live(tmp_path, video_path=make_clip(tmp_path, 1280, 720, seconds=3),
+                                  title=f"live test manage {label} {stamp}", visibility="private")
+            assert outcome.status == "done", outcome.problems
+            created_videos.append(outcome.video_id)
+        a, b, c = created_videos
+
+        # visibility of an existing video, with another field in the same save
+        for visibility, title in (("unlisted", f"live test manage A edited {stamp}"), ("private", f"live test manage A {stamp}")):
+            result = build_edit_spec({"video_id": a, "visibility": visibility, "title": title}, cfg)
+            assert result.spec is not None, result.problems
+            outcome = backend.edit(result.spec)
+            assert outcome.status == "done" and outcome.applied["visibility"] == visibility, outcome.problems
+
+        # a playlist of the first two, private
+        spec, problems = build_playlist_spec({"name": playlist_name, "visibility": "private", "video_ids": [a, b]}, cfg)
+        assert spec is not None, problems
+        created = backend.create_playlist(spec)
+        assert created.status == "done", created.problems
+
+        # preview changes nothing and finds no problem; the apply changes every field
+        params = {
+            "playlist": playlist_name, "name": f"live test playlist {stamp} renamed",
+            "description": f"Edited description {stamp}.\n\nSecond paragraph.", "visibility": "unlisted",
+            "add_video_ids": [c], "remove_video_ids": [b], "video_order": [c, a],
+        }
+        edit_spec, problems = build_playlist_edit_spec(params, cfg)
+        assert edit_spec is not None, problems
+        preview = backend.preview_edit_playlist(edit_spec)
+        assert preview.problems == [] and preview.before.name == playlist_name, preview.problems
+        assert preview.before.video_ids == [a, b]
+        before, outcome = backend.edit_playlist(edit_spec)
+        print(f"\nLIVE PLAYLIST EDIT {outcome.status}: {outcome.applied} {outcome.problems} {outcome.evidence}")
+        assert outcome.status == "done", outcome.problems
+        assert set(outcome.applied) == {"videos added", "videos removed", "name", "description", "visibility", "video order"}
+        playlist_ref = params["name"]
+
+        # delete the playlist: the videos stay
+        delete_spec, problems = build_playlist_delete_spec({"playlist": playlist_ref}, cfg)
+        assert delete_spec is not None, problems
+        info, problems = backend.preview_delete_playlist(delete_spec)
+        assert problems == [] and info.video_ids == [c, a]
+        info, outcome = backend.delete_playlist(delete_spec)
+        print(f"\nLIVE PLAYLIST DELETE {outcome.status}: {outcome.applied} {outcome.problems} {outcome.evidence}")
+        assert outcome.status == "done", outcome.problems
+        playlist_ref = None
+        assert outcome.applied["videos still on YouTube"] == "2 of 2 checked"
+    finally:
+        if playlist_ref:  # only a playlist this test created, under either name it may carry
+            for name in dict.fromkeys([playlist_ref, f"{playlist_name} renamed"]):
+                delete_spec, _ = build_playlist_delete_spec({"playlist": name}, cfg)
+                if backend.delete_playlist(delete_spec)[1].status == "done":
+                    break
+        outcomes = [_delete_video_live(backend, cfg, v) for v in created_videos]
+        print(f"\nLIVE VIDEO DELETES: {[(v, o.status) for v, o in zip(created_videos, outcomes)]}")
+    assert all(o.status == "done" for o in outcomes), [o.problems for o in outcomes]

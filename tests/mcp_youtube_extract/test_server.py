@@ -10,7 +10,8 @@ from mcp_youtube_extract._app import app
 
 def test_tools_registered():
     names = {t.name for t in asyncio.run(app.list_tools())}
-    assert {"upload_yt_video", "upload_yt_series", "get_yt_upload_status", "edit_yt_video", "create_yt_playlist"} <= names
+    assert {"upload_yt_video", "upload_yt_series", "get_yt_upload_status", "edit_yt_video", "create_yt_playlist",
+            "delete_yt_video", "edit_yt_playlist", "delete_yt_playlist"} <= names
 
 
 def test_login_flag_dispatches(monkeypatch):
@@ -27,6 +28,12 @@ def test_instructions_mention_uploads():
 
 def test_instructions_mention_edits():
     assert "edit_yt_video" in app.instructions and "cannot be replaced" in app.instructions
+
+
+def test_instructions_mention_playlist_edits_and_previewed_deletes():
+    text = app.instructions
+    assert "edit_yt_playlist" in text and "delete_yt_video" in text and "delete_yt_playlist" in text
+    assert "preview" in text and "explicitly confirms" in text and "never deletes the playlist's videos" in text
 
 
 def test_cli_login_reports_config_error(monkeypatch, capsys, tmp_path):

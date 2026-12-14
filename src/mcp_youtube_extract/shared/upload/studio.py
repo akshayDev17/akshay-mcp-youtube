@@ -222,7 +222,7 @@ class StudioBackend:
         return session.ensure_session(channel, self.config, on_state)
 
     def edit(self, spec) -> UploadOutcome:
-        """Edit an existing video's title, description, thumbnail or captions (see studio_edit)."""
+        """Edit an existing video's title, description, thumbnail, visibility or captions (see studio_edit)."""
         from playwright.sync_api import sync_playwright
 
         from .studio_edit import StudioEditor
@@ -245,6 +245,36 @@ class StudioBackend:
         from . import studio_playlist
 
         return studio_playlist.create(spec, self.config, self.now)
+
+    def preview_delete_video(self, spec):
+        from . import studio_video_delete
+
+        return studio_video_delete.preview(spec, self.config, self.now)
+
+    def delete_video(self, spec):
+        from . import studio_video_delete
+
+        return studio_video_delete.delete(spec, self.config, self.now)
+
+    def preview_edit_playlist(self, spec):
+        from . import studio_playlist_manage
+
+        return studio_playlist_manage.preview_edit(spec, self.config, self.now)
+
+    def edit_playlist(self, spec):
+        from . import studio_playlist_manage
+
+        return studio_playlist_manage.edit(spec, self.config, self.now)
+
+    def preview_delete_playlist(self, spec):
+        from . import studio_playlist_manage
+
+        return studio_playlist_manage.preview_delete(spec, self.config, self.now)
+
+    def delete_playlist(self, spec):
+        from . import studio_playlist_manage
+
+        return studio_playlist_manage.delete(spec, self.config, self.now)
 
     # -- the upload -------------------------------------------------------------
 

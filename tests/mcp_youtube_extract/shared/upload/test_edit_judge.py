@@ -249,3 +249,47 @@ def test_languages_page_failure_still_edits_details(make, cfg):
     assert calls == [["title"]]
     assert outcome.status == "needs_attention" and outcome.applied == {"title": "New title"}
     assert outcome.problems == ["captions not applied (open the video's Languages page: Timeout 30000ms exceeded.)"]
+
+
+# -- visibility ----------------------------------------------------------------------
+
+
+def visibility_spec(cfg, visibility="unlisted"):
+    return EditSpec(channel=cfg.resolve_channel(None), video_id=VIDEO, visibility=visibility)
+
+
+def test_visibility_applied(cfg):
+    spec = visibility_spec(cfg)
+    applied, problems = judge_edit(spec, {"visibility": "unlisted"}, {})
+    assert applied == {"visibility": "unlisted"} and problems == []
+    assert edit_status(spec, applied, touched=True) == "done"
+
+
+def test_visibility_not_applied(cfg):
+    spec = visibility_spec(cfg, "public")
+    applied, problems = judge_edit(spec, {"visibility": "private"}, {})
+    assert applied == {}
+    assert problems == ["visibility not applied: Studio shows private, expected public"]
+    assert edit_status(spec, applied, touched=True) == "needs_attention"
+
+
+def test_scheduled_or_unread_visibility_is_not_applied(cfg):
+    spec = visibility_spec(cfg, "public")
+    assert judge_edit(spec, {"visibility": "scheduled"}, {})[1] == [
+        "visibility not applied: Studio shows scheduled, expected public"]
+    assert "no visibility" in judge_edit(spec, {}, {})[1][0]
+
+
+def test_visibility_error_overrides_observation(cfg):
+    spec = visibility_spec(cfg)
+    applied, problems = judge_edit(spec, {"visibility": "unlisted"}, {"visibility": "not applied (set visibility: timeout)"})
+    assert applied == {} and problems == ["visibility not applied (set visibility: timeout)"]
+    assert edit_status(spec, applied, touched=False) == "failed"
+
+
+def test_visibility_with_other_fields(make, cfg):
+    base = make("title")
+    spec = EditSpec(channel=base.channel, video_id=VIDEO, title="New title", visibility="private")
+    applied, problems = judge_edit(spec, {"title": "New title", "visibility": "unlisted"}, {})
+    assert list(applied) == ["title"] and problems[0].startswith("visibility not applied")
+    assert edit_status(spec, applied, touched=True) == "needs_attention"

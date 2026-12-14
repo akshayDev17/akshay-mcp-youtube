@@ -340,16 +340,19 @@ def find_playlist(page, spec: PlaylistSpec) -> tuple[str, str | None]:
 
 
 _PLAYLIST_VIDEOS_JS = """() => [...document.querySelectorAll('ytd-playlist-video-renderer a#video-title')]
-    .map(a => a.href)"""
+    .map(a => [a.href, a.innerText.trim()])"""
 _WATCH_ID = re.compile(r"[?&]v=([A-Za-z0-9_-]{11})")
 _READBACK_POLL_MS = 1000
 _READBACK_STALL_POLLS = 5
 
 
-def read_playlist_videos(page, playlist_id: str, expected: int) -> list[str]:
-    """Video ids in playlist order, from the playlist page as the signed-in owner sees it."""
+def read_playlist_entries(page, playlist_id: str, expected: int) -> list[tuple[str, str]]:
+    """(video id, title) in playlist order, from the playlist page as the signed-in owner sees it."""
     page.goto(f"https://www.youtube.com/playlist?list={playlist_id}")
-    page.locator("ytd-playlist-video-renderer").first.wait_for(state="visible")
+    # a playlist whose videos are all deleted or private to others shows a message, not rows
+    page.locator("ytd-playlist-video-renderer, ytd-item-section-renderer ytd-message-renderer").first.wait_for(
+        state="visible"
+    )
     hrefs = page.evaluate(_PLAYLIST_VIDEOS_JS)
     unchanged = 0
     while len(hrefs) < expected and unchanged < _READBACK_STALL_POLLS:  # it loads 100 videos at a time
@@ -358,7 +361,12 @@ def read_playlist_videos(page, playlist_id: str, expected: int) -> list[str]:
         seen = page.evaluate(_PLAYLIST_VIDEOS_JS)
         unchanged = unchanged + 1 if len(seen) == len(hrefs) else 0
         hrefs = seen
-    return [m.group(1) for m in (_WATCH_ID.search(h) for h in hrefs) if m]
+    return [(m.group(1), title) for m, title in ((_WATCH_ID.search(h), t) for h, t in hrefs) if m]
+
+
+def read_playlist_videos(page, playlist_id: str, expected: int) -> list[str]:
+    """Video ids in playlist order, from the playlist page as the signed-in owner sees it."""
+    return [video_id for video_id, _ in read_playlist_entries(page, playlist_id, expected)]
 
 
 # -- the two jobs -------------------------------------------------------------------

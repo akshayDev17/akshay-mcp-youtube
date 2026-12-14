@@ -13,6 +13,8 @@ from .spec import UploadSpec
 if TYPE_CHECKING:
     from .edit import EditSpec
     from .playlist import PlaylistOutcome, PlaylistSpec, VideoFacts
+    from .playlist_manage import PlaylistDeleteSpec, PlaylistEditPreview, PlaylistEditSpec, PlaylistInfo
+    from .video_delete import VideoDeleteSpec, VideoDetails
 
 OutcomeStatus = Literal["done", "needs_attention", "failed"]
 
@@ -31,6 +33,21 @@ class UploadOutcome:
     applied: dict[str, str] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ChangeOutcome:
+    """The result of a delete, or of a playlist edit, on an existing item of the channel.
+
+    done: every change read back from Studio as asked. needs_attention: something may
+    have changed on the channel but not everything is confirmed. failed: nothing on the
+    channel was changed. `changed` is True once a click that can change the channel was made."""
+
+    status: OutcomeStatus
+    changed: bool = False
+    applied: dict[str, str] = field(default_factory=dict)
+    problems: list[str] = field(default_factory=list)
     evidence: list[str] = field(default_factory=list)
 
 
@@ -56,3 +73,22 @@ class Backend(Protocol):
 
     def create_playlist(self, spec: "PlaylistSpec") -> "PlaylistOutcome":
         """Create the playlist with its videos in order, and read it back."""
+
+    def preview_delete_video(self, spec: "VideoDeleteSpec") -> "tuple[VideoDetails, list[str]]":
+        """(what Studio shows for the video, problems). Deletes nothing."""
+
+    def delete_video(self, spec: "VideoDeleteSpec") -> ChangeOutcome:
+        """Delete the video forever, then check it is gone."""
+
+    def preview_edit_playlist(self, spec: "PlaylistEditSpec") -> "PlaylistEditPreview":
+        """The playlist as it is now and what stops the edit, if anything. Changes nothing."""
+
+    def edit_playlist(self, spec: "PlaylistEditSpec") -> "tuple[PlaylistInfo | None, ChangeOutcome]":
+        """(the playlist as it was, the outcome). Apply the fields the spec names, then read them back."""
+
+    def preview_delete_playlist(self, spec: "PlaylistDeleteSpec") -> "tuple[PlaylistInfo | None, list[str]]":
+        """(the playlist as it is now, problems). Deletes nothing."""
+
+    def delete_playlist(self, spec: "PlaylistDeleteSpec") -> "tuple[PlaylistInfo | None, ChangeOutcome]":
+        """(the playlist as it was, the outcome). Delete the playlist (never its videos), then
+        check it is gone and its videos remain."""

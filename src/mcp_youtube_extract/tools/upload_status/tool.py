@@ -16,8 +16,9 @@ logger = get_logger(__name__)
         "job's state (queued, running, waiting for sign-in, pausing between uploads, "
         "finished, interrupted) and, per video, its state with watch and Studio links, what "
         "was applied, problems and failure-evidence paths. Once finished it lists every "
-        "video that is not done. Also reports a playlist job started by create_yt_playlist: "
-        "its state and, once finished, the preview or the created playlist's result."
+        "video that is not done. Also reports a job started by create_yt_playlist, "
+        "edit_yt_playlist, delete_yt_playlist or delete_yt_video: its state and, once "
+        "finished, the preview or the result."
     ),
 )
 def get_yt_upload_status(job_id: str) -> str:

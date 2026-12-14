@@ -17,9 +17,11 @@ from .studio import studio_language_label
 
 EDIT_FIELDS = (
     "channel", "video_id", "title", "description", "thumbnail_path", "captions_path", "captions_language",
+    "visibility",
 )
 # The fields that change something on the video, in the order Studio applies them.
-CHANGE_FIELDS = ("title", "description", "thumbnail", "captions")
+CHANGE_FIELDS = ("title", "description", "thumbnail", "visibility", "captions")
+VIDEO_VISIBILITIES = ("private", "unlisted", "public")
 CAPTION_SUFFIXES = (".srt", ".vtt")
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -40,6 +42,7 @@ class EditSpec:
     thumbnail_path: Path | None = None
     captions_path: Path | None = None
     captions_language: str | None = None
+    visibility: str | None = None
 
     @property
     def requested(self) -> list[str]:
@@ -48,6 +51,7 @@ class EditSpec:
             "title": self.title is not None,
             "description": self.description is not None,
             "thumbnail": self.thumbnail_path is not None,
+            "visibility": self.visibility is not None,
             "captions": self.captions_path is not None,
         }
         return [name for name in CHANGE_FIELDS if given[name]]
@@ -138,7 +142,7 @@ def build_edit_spec(params: Mapping[str, Any], config: UploadConfig) -> EditSpec
             problems.append(f"unknown field '{key}'")
     given = {k: v for k, v in params.items() if k in EDIT_FIELDS and v is not None}
 
-    for key in ("channel", "video_id", "title", "description", "captions_language"):
+    for key in ("channel", "video_id", "title", "description", "captions_language", "visibility"):
         if key in given and not isinstance(given[key], str):
             problems.append(f"{key} must be text")
             given.pop(key)
@@ -149,8 +153,10 @@ def build_edit_spec(params: Mapping[str, Any], config: UploadConfig) -> EditSpec
     elif not _VIDEO_ID.match(video_id):
         problems.append(f"video_id '{video_id}' is not a YouTube video id (11 letters, digits, - or _)")
 
-    if not any(key in given for key in ("title", "description", "thumbnail_path", "captions_path")):
-        problems.append("nothing to change: pass at least one of title, description, thumbnail_path, captions_path")
+    if not any(key in given for key in ("title", "description", "thumbnail_path", "captions_path", "visibility")):
+        problems.append(
+            "nothing to change: pass at least one of title, description, thumbnail_path, captions_path, visibility"
+        )
 
     title = given.get("title")
     if title is not None:
@@ -162,6 +168,12 @@ def build_edit_spec(params: Mapping[str, Any], config: UploadConfig) -> EditSpec
     if description is not None:
         description = description.replace("\r\n", "\n").replace("\r", "\n")
         problems += _text_problems("description", description, DESCRIPTION_LIMIT)
+
+    visibility = given.get("visibility")
+    if visibility is not None:
+        visibility = visibility.strip().lower()
+        if visibility not in VIDEO_VISIBILITIES:
+            problems.append(f"visibility '{given['visibility']}' must be one of: {', '.join(VIDEO_VISIBILITIES)}")
 
     thumbnail = None
     if "thumbnail_path" in given:
@@ -202,6 +214,7 @@ def build_edit_spec(params: Mapping[str, Any], config: UploadConfig) -> EditSpec
             thumbnail_path=thumbnail,
             captions_path=captions,
             captions_language=captions_language,
+            visibility=visibility,
         )
     )
 
@@ -218,8 +231,8 @@ def judge_edit(spec: EditSpec, observed: Mapping[str, Any], errors: Mapping[str,
     """(applied, problems) per requested field.
 
     observed holds what Studio shows after saving: "title", "description",
-    "thumbnail_before" / "thumbnail_after" (the thumbnail image URL around the edit) and
-    "captions_first_cue". errors maps a field to a verdict and reason, e.g. "not applied
+    "thumbnail_before" / "thumbnail_after" (the thumbnail image URL around the edit),
+    "visibility" (private, unlisted, public or scheduled) and "captions_first_cue". errors maps a field to a verdict and reason, e.g. "not applied
     (set title: timeout)"; such a field is reported as a problem whatever observed says.
     """
     applied: dict[str, str] = {}
@@ -247,6 +260,12 @@ def judge_edit(spec: EditSpec, observed: Mapping[str, Any], errors: Mapping[str,
                 applied["thumbnail"] = spec.thumbnail_path.name
             else:
                 problems.append("thumbnail not applied: Studio still shows the previous thumbnail")
+        elif name == "visibility":
+            seen = observed.get("visibility")
+            if seen == spec.visibility:
+                applied["visibility"] = spec.visibility
+            else:
+                problems.append(f"visibility not applied: Studio shows {seen or 'no visibility'}, expected {spec.visibility}")
         elif name == "captions":
             expected = first_caption_text(spec.captions_path.read_text(encoding="utf-8-sig"))
             seen = observed.get("captions_first_cue")

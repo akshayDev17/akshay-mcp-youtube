@@ -304,9 +304,13 @@ To use this MCP server with a client, add the following configuration to your cl
 
 Three tools upload videos to channels you own: `upload_yt_video` (one video),
 `upload_yt_series` (a batch, as a background job) and `get_yt_upload_status` (follow a
-job). A fourth, `edit_yt_video`, changes an existing video (see
-[Editing a video](#editing-a-video)), and a fifth, `create_yt_playlist`, builds a playlist
-from the channel's videos (see [Playlists](#playlists)). They drive YouTube Studio in a
+job). `edit_yt_video` changes an existing video, including its visibility (see
+[Editing a video](#editing-a-video)), and `delete_yt_video` deletes one (see
+[Deleting](#deleting)). `create_yt_playlist` builds a playlist from the channel's videos
+(see [Playlists](#playlists)), `edit_yt_playlist` changes an existing one (name,
+description, visibility, which videos it holds and their order; see
+[Editing a playlist](#editing-a-playlist)) and `delete_yt_playlist` deletes a playlist
+without deleting its videos (see [Deleting](#deleting)). They drive YouTube Studio in a
 dedicated Brave profile per channel, logged in once. This is a bridge until the Google Cloud project passes YouTube's
 API audit; automating Studio is outside YouTube's terms, so the channel carries that risk
 until an official Data API backend replaces it.
@@ -323,7 +327,7 @@ until an official Data API backend replaces it.
 | `YT_UPLOAD_BROWSER` | `/Applications/Brave Browser.app/Contents/MacOS/Brave Browser` | must be the browser that created the profiles |
 | `YT_UPLOAD_HEADLESS` | `true` | `false` shows the browser, for debugging |
 | `YT_UPLOAD_LOGIN_TIMEOUT` | `600` | seconds a job waits for you to sign in |
-| `YT_UPLOAD_CALL_WAIT` | `600` | seconds `upload_yt_video` and `create_yt_playlist` wait before handing back a job id |
+| `YT_UPLOAD_CALL_WAIT` | `600` | seconds `upload_yt_video`, `edit_yt_video` and the playlist and delete tools wait before handing back a job id |
 
 ```bash
 claude mcp add-json mcp_youtube_extract '{"command":"uv","args":["--directory","<repo>","run","mcp_youtube_extract"],"env":{"YT_UPLOAD_CHANNELS":"main=UCDzx6hNPpuha4fCwYA5WAyg"}}'
@@ -372,20 +376,26 @@ call can change any combination of:
 | Description | `description` | at most 5000 characters, no `<` or `>`; `""` clears it |
 | Thumbnail | `thumbnail_path` | absolute path to a real PNG or JPEG, at most 2 MB |
 | Captions | `captions_path` + `captions_language` | absolute path to an `.srt` or `.vtt` file with timed cues; the language must be the video's own (e.g. `en`) |
+| Visibility | `visibility` | `private`, `unlisted` or `public` |
 
 Fields you leave out stay untouched. Every input is checked before Studio opens, and
 `captions_language` is checked against the video's language before anything is saved;
 nothing changes if any input is invalid. The edit runs as a job in the same queue as
-uploads, using the same browser profile and sign-in. Title, description and thumbnail
-are saved together on the video's Details page. Captions are uploaded from its Languages
+uploads, using the same browser profile and sign-in. Title, description, thumbnail and
+visibility are saved together on the video's Details page (visibility through the dialog
+its Visibility block opens). Captions are uploaded from its Languages
 page ("Upload manual", with timing) and published. Afterwards every changed field is read back
 from Studio and reported as applied or not. The result is `done` (all applied),
 `needs_attention` (something did not apply, or could not be confirmed after saving) or
 `failed` (nothing on the video changed).
 
 The video file itself cannot be replaced: YouTube does not allow swapping an uploaded
-video's media in place, and `edit_yt_video` never re-uploads or deletes a video.
-Visibility, schedule and playlists are not edited by this tool.
+video's media in place, and `edit_yt_video` never re-uploads or deletes a video
+(`delete_yt_video` deletes). The publish schedule and playlist membership are not edited
+by this tool (`edit_yt_playlist` changes a playlist's videos).
+
+Setting a video public is not exercised by the live tests, because it would notify the
+channel's subscribers; it is covered by unit tests only.
 
 ### Playlists
 
@@ -414,6 +424,61 @@ if it has not finished in time, returns a job id to follow with `get_yt_upload_s
 A playlist job the server stops before it finishes is marked `interrupted` and is not
 resumed: preview again, or check Studio for the playlist before creating it again.
 
+### Editing a playlist
+
+`edit_yt_playlist` changes an existing playlist on a configured channel. `playlist` is the
+playlist's id (`PL…`) or its exact name; it must be one of the channel's own playlists as
+Studio's Playlists list shows them, so another channel's playlist, a name nothing matches
+and system lists such as Watch later are refused. If two playlists share a name, pass the
+id. One call can change any combination of:
+
+| Change | Parameter | Notes |
+|---|---|---|
+| Name | `name` | at most 150 characters, no `<` or `>`; a name another playlist of the channel already uses is refused |
+| Description | `description` | Studio playlists do have one; at most 5000 characters, no `<` or `>`; `""` clears it |
+| Visibility | `visibility` | `public`, `unlisted` or `private` |
+| Videos added | `add_video_ids` | the channel's own videos, appended to the end; a video already in the playlist is refused |
+| Videos removed | `remove_video_ids` | takes the video out of the playlist; the video itself is never deleted |
+| Order | `video_order` | the playlist's **full** list of video ids in the wanted order, counting the videos added and removed in the same call |
+
+Fields you leave out stay untouched. The default call (`preview=true`) changes nothing:
+it reads the playlist from Studio and shows each planned change (before and after), the
+resulting video order, or why the request cannot be applied; the calling agent shows it to
+the user. After they confirm, the same call with `preview=false` applies it, and every
+change is read back from fresh Studio and YouTube pages and reported as applied or not:
+`done`, `needs_attention` (the playlist exists and part of the edit may have applied; fix
+what is listed in Studio rather than repeating blindly) or `failed` (nothing changed).
+Name, description, visibility and the order setting are saved together on the playlist's
+Studio edit page (and read back from a fresh page, since Studio takes several seconds to
+commit). Added videos are ticked in their own Playlists picker, as `create_yt_playlist`
+does. Removing a video and reordering use the owner's menu on the playlist's youtube.com
+page ("Remove from…", "Move to top", "Move to bottom"); `video_order` switches the
+playlist to Studio's "Manually sorted" order first, and applies the fewest moves that
+produce the order. Like uploads, edits run as jobs on the one queue and the call hands back
+a job id for `get_yt_upload_status` if it takes longer than `YT_UPLOAD_CALL_WAIT`.
+
+### Deleting
+
+`delete_yt_video(video_id)` and `delete_yt_playlist(playlist)` delete permanently, so both
+are two-step. The default call (`preview=true`) deletes nothing and reports what would
+go: for a video its title, visibility and view count; for a playlist its name, visibility
+and its videos in order, with an explicit statement that the videos stay on the channel.
+Only a second call with `preview=false`, made after the user confirms, deletes.
+
+- A video must belong to the configured `channel`: its watch page names the owning channel,
+  and an id of another channel (or of no video) is refused with nothing deleted. The delete
+  dialog must show the same title as the preview before it is confirmed. Afterwards the
+  video's watch page must show it unavailable: `done` (gone), `needs_attention` (confirmed,
+  but it still shows, or a step failed after the confirmation) or `failed` (nothing deleted).
+  A playlist holding the video just loses it.
+- Deleting a playlist removes only the playlist. Afterwards it must be gone from the
+  channel's Playlists list, and every video it held must still show on YouTube (videos YouTube
+  already listed as `[Private video]` or `[Deleted video]` cannot be told apart and are not
+  checked).
+
+Delete jobs are never resumed: an interrupted one is marked `interrupted`; check Studio and
+preview again.
+
 ### Live tests
 
 `tests/live/` uploads real private (or unlisted) test videos and prints each id to delete
@@ -421,6 +486,13 @@ in Studio. They run only with `YT_UPLOAD_LIVE_TESTS=1` and the `YT_UPLOAD_*` var
 YouTube caps daily uploads on channels without the one-time upload verification. The edit
 test also needs `YT_UPLOAD_LIVE_EDIT_VIDEO_ID`, a private test video whose title,
 description, thumbnail and captions it may overwrite.
+
+The edit and delete lifecycle test (`test_live_edit_delete_lifecycle`) uploads three private
+videos, changes one's visibility, creates a playlist, edits its name, description,
+visibility, videos and order, deletes the playlist and then the videos, always deleting
+what it made (even when it fails). It names only items it created itself; it never edits,
+reorders or deletes anything already on the channel. Do not run two live runs at once: they
+share one browser profile and one queue.
 
 ## Development
 

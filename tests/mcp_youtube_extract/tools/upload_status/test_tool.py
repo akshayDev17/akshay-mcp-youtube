@@ -54,3 +54,25 @@ def test_resume_does_not_rerun_an_interrupted_playlist_create(fake_service, tmp_
     final = fake_service.runner.wait(job.job_id, 5)
     assert fake_service.backend.playlists == [] and final.entries[0].state == "interrupted"
     assert "check Studio before creating it again" in get_yt_upload_status(job.job_id)
+
+
+def test_status_of_a_finished_playlist_edit_job(fake_service):
+    job = new_job("playlist_edit", [{"playlist": "Course", "name": "New", "preview": False}], None, NOW)
+    job.state = "finished"
+    job.entries[0].state = "done"
+    job.entries[0].report = "Playlist edited (status: done)\nApplied:\n  name: New"
+    fake_service.store.save(job)
+    status = get_yt_upload_status(job.job_id)
+    assert f"Playlist edit job {job.job_id} (edit): finished" in status and "name: New" in status
+
+
+def test_interrupted_delete_says_check_studio_not_resume(tmp_path, monkeypatch):
+    left = new_job("video_delete", [{"video_id": "a" * 11, "preview": False}], None, NOW)
+    left.state = "running"; left.entries[0].state = "editing"
+    JobStore(tmp_path / "jobs").save(left)
+    service._reset_for_tests()
+    monkeypatch.setattr(service, "HOME", tmp_path)
+    status = get_yt_upload_status(left.job_id)
+    assert "(delete): interrupted" in status and "check Studio before deleting it again" in status
+    assert "resume" not in status
+    service._reset_for_tests()
