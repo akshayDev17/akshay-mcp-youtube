@@ -506,6 +506,39 @@ def test_a_removal_that_should_empty_the_playlist_but_did_not_is_a_problem(monke
     assert outcome.problems == [f"remove videos not applied: still in the playlist: {A}"]
 
 
+def unreadable(page, *args):
+    raise RuntimeError("Timeout 30000ms exceeded.")
+
+
+def test_a_details_only_edit_is_read_back_without_the_playlist_page(monkeypatch, cfg):
+    ed = Editor(monkeypatch, cfg, before=make_info(videos=()), name="New", touch=("_edit_details",))
+    state = fake_read_back(monkeypatch, [settings(name="New")], [[]])
+    monkeypatch.setattr(spm, "read_playlist_entries", unreadable)
+    outcome = ed.run()
+    assert state["settings"] == 1
+    assert outcome.status == "done" and outcome.applied == {"name": "New"} and outcome.problems == []
+
+
+def test_a_videos_only_edit_is_read_back_without_the_edit_page(monkeypatch, cfg):
+    ed = Editor(monkeypatch, cfg, remove_video_ids=[A], touch=("_remove_videos",))
+    state = fake_read_back(monkeypatch, [settings()], [[B, C]])
+    monkeypatch.setattr(spm, "read_playlist_settings", unreadable)
+    outcome = ed.run()
+    assert state["entries"] == 1
+    assert outcome.status == "done" and outcome.applied == {"videos removed": A} and outcome.problems == []
+
+
+def test_a_pending_video_change_is_still_read_back_when_the_details_failed(monkeypatch, cfg):
+    ed = Editor(monkeypatch, cfg, name="New", remove_video_ids=[A], fail={"_edit_details": "x"},
+                touch=("_remove_videos",))
+    state = fake_read_back(monkeypatch, [settings()], [[A, B, C]])
+    outcome = ed.run()
+    assert state == {"settings": 0, "entries": spm._SETTLE_POLLS}
+    assert outcome.problems == [
+        f"remove videos not applied: still in the playlist: {A}", "name not applied (_edit_details step: x)",
+    ]
+
+
 def test_added_video_missing_from_the_read_back_is_a_problem(monkeypatch, cfg):
     ed = Editor(monkeypatch, cfg, add_video_ids=[D], touch=("_add_videos",))
     fake_read_back(monkeypatch, [settings()], [[A, B, C]])

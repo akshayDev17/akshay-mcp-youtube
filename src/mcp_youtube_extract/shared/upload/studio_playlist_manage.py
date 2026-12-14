@@ -77,6 +77,7 @@ _DELETE_ITEM = "tp-yt-paper-item[test-id='DELETE_FOREVER']"
 _DELETE_DIALOG = "tp-yt-paper-dialog:visible:has(#confirm-button)"
 _MANUAL_ORDER = "Manually sorted"
 _DETAILS_CHANGES = ("name", "description", "visibility")
+_VIDEO_CHANGES = ("add videos", "remove videos", "video order")
 _SETTLE_MS = 3_000
 _SETTLE_POLLS = 4
 _SAVE_POLLS = 15
@@ -442,10 +443,13 @@ class PlaylistEditor:
             self._step = "read back"
             try:
                 for _ in range(_SETTLE_POLLS):
-                    observed = dict(read_playlist_settings(check, playlist_id))
-                    wanted = len(self.spec.video_order or final_membership(self.spec, self.before))
-                    entries = read_playlist_entries(check, playlist_id, wanted)
-                    observed["video_ids"] = [v for v, _ in entries]
+                    observed = {}
+                    if set(pending) & set(_DETAILS_CHANGES):
+                        observed.update(read_playlist_settings(check, playlist_id))
+                    if set(pending) & set(_VIDEO_CHANGES):
+                        wanted = len(self.spec.video_order or final_membership(self.spec, self.before))
+                        entries = read_playlist_entries(check, playlist_id, wanted)
+                        observed["video_ids"] = [v for v, _ in entries]
                     _, problems = judge_playlist_edit(self.spec, self.before, observed, self.errors)
                     if not problems:
                         break
