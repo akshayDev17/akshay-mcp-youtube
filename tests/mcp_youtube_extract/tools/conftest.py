@@ -5,11 +5,13 @@ import dataclasses
 import pytest
 
 from mcp_youtube_extract.shared.upload import service
-from mcp_youtube_extract.shared.upload.backend import UploadOutcome
+from mcp_youtube_extract.shared.upload.backend import ChangeOutcome, UploadOutcome
 from mcp_youtube_extract.shared.upload.config import load_config
 from mcp_youtube_extract.shared.upload.jobs import JobStore
 from mcp_youtube_extract.shared.upload.playlist import PlaylistOutcome, VideoFacts
+from mcp_youtube_extract.shared.upload.playlist_manage import PlaylistEditPreview, PlaylistInfo, PlaylistVideo
 from mcp_youtube_extract.shared.upload.runner import JobRunner
+from mcp_youtube_extract.shared.upload.video_delete import VideoDetails
 
 MAIN = "UCDzx6hNPpuha4fCwYA5WAyg"
 
@@ -19,6 +21,11 @@ class FakeBackend:
         self.uploaded = []
         self.edited = []
         self.playlists = []
+        self.video_deletes = []  # ("preview" | "delete", VideoDeleteSpec)
+        self.playlist_edits = []  # ("preview" | "edit", PlaylistEditSpec)
+        self.playlist_deletes = []  # ("preview" | "delete", PlaylistDeleteSpec)
+        self.preview_problems = []  # what the preview_* methods report as stopping the request
+        self.playlist_missing = False  # the playlist reads come back as "no such playlist"
         self.block_first = False
         self.session_reason = None
         import threading
@@ -38,6 +45,52 @@ class FakeBackend:
         if self.block_first:
             self.release.wait(5)
         return PlaylistOutcome("done", playlist_id="PLnew0000001", applied={"name": spec.name})
+
+    def _wait(self, calls):
+        if self.block_first and len(calls) == 1:
+            self.release.wait(5)
+
+    def playlist_info(self):
+        videos = (PlaylistVideo("aaaaaaaaaaa", "Title A"), PlaylistVideo("bbbbbbbbbbb", "Title B"))
+        return PlaylistInfo("PLcourse00001", "Course", "private", "About the course", "Manually sorted in YouTube", videos)
+
+    def preview_delete_video(self, spec):
+        self.video_deletes.append(("preview", spec))
+        self._wait(self.video_deletes)
+        details = VideoDetails(spec.video_id, title="My video", visibility="private", views=3, channel_id=MAIN)
+        return details, list(self.preview_problems)
+
+    def delete_video(self, spec):
+        self.video_deletes.append(("delete", spec))
+        self._wait(self.video_deletes)
+        return ChangeOutcome(status="done", changed=True, applied={"deleted": "'My video' [private], 3 views"})
+
+    def preview_edit_playlist(self, spec):
+        self.playlist_edits.append(("preview", spec))
+        self._wait(self.playlist_edits)
+        if self.playlist_missing:
+            return PlaylistEditPreview(None, [], ["'Nope' is neither the id nor the exact name of a playlist"])
+        return PlaylistEditPreview(self.playlist_info(), [], list(self.preview_problems))
+
+    def edit_playlist(self, spec):
+        self.playlist_edits.append(("edit", spec))
+        self._wait(self.playlist_edits)
+        applied = {name: "ok" for name in spec.requested}
+        if spec.name is not None:
+            applied["name"] = spec.name
+        return self.playlist_info(), ChangeOutcome(status="done", changed=True, applied=applied)
+
+    def preview_delete_playlist(self, spec):
+        self.playlist_deletes.append(("preview", spec))
+        self._wait(self.playlist_deletes)
+        if self.playlist_missing:
+            return None, ["'Nope' is neither the id nor the exact name of a playlist"]
+        return self.playlist_info(), list(self.preview_problems)
+
+    def delete_playlist(self, spec):
+        self.playlist_deletes.append(("delete", spec))
+        self._wait(self.playlist_deletes)
+        return self.playlist_info(), ChangeOutcome(status="done", changed=True, applied={"deleted": "'Course'"})
 
     def upload(self, spec, on_video_id=None):
         self.uploaded.append(spec.title)

@@ -51,7 +51,7 @@ class Entry:
 @dataclass
 class Job:
     job_id: str
-    kind: Literal["video", "series", "edit", "playlist"]
+    kind: Literal["video", "series", "edit", "playlist", "video_delete", "playlist_edit", "playlist_delete"]
     created_at: datetime
     state: JobState
     entries: list[Entry]
@@ -170,28 +170,52 @@ def _entry_lines(entry: Entry) -> list[str]:
     return lines
 
 
-def _playlist_status(job: Job) -> str:
+# Jobs whose entry carries a report text: (what the job is called, its apply verb, what an
+# interrupted apply may have left behind, and how to redo it).
+_REPORT_JOBS = {
+    "playlist": (
+        "Playlist", "create",
+        "The playlist may exist on the channel; check Studio before creating it again.",
+        "Call create_yt_playlist again to preview it.",
+    ),
+    "playlist_edit": (
+        "Playlist edit", "edit",
+        "Part of the edit may have applied; check the playlist in Studio before editing it again.",
+        "Call edit_yt_playlist again to preview it.",
+    ),
+    "playlist_delete": (
+        "Playlist delete", "delete",
+        "The playlist may already be deleted; check Studio before deleting it again.",
+        "Call delete_yt_playlist again to preview it.",
+    ),
+    "video_delete": (
+        "Video delete", "delete",
+        "The video may already be deleted; check Studio before deleting it again.",
+        "Call delete_yt_video again to preview it.",
+    ),
+}
+
+
+def _report_status(job: Job) -> str:
+    label, verb, interrupted_apply, interrupted_preview = _REPORT_JOBS[job.kind]
     entry = job.entries[0]
     preview = bool(entry.params.get("preview"))
-    lines = [f"Playlist job {job.job_id} ({'preview' if preview else 'create'}): {job.state.replace('_', ' ')}"]
+    lines = [f"{label} job {job.job_id} ({'preview' if preview else verb}): {job.state.replace('_', ' ')}"]
     if entry.state == "interrupted":
         lines.append("The server stopped before this job finished.")
-        if preview:
-            lines.append("Call create_yt_playlist again to preview it.")
-        else:
-            lines.append("The playlist may exist on the channel; check Studio before creating it again.")
+        lines.append(interrupted_preview if preview else interrupted_apply)
     elif job.message:
         lines.append(job.message)
     if entry.report:
         lines += ["", entry.report]
     elif entry.problems:
-        lines += ["Not created:"] + [f"- {p}" for p in entry.problems]
+        lines += [f"Not {verb}d:" if verb.endswith("e") else f"Not {verb}ed:"] + [f"- {p}" for p in entry.problems]
     return "\n".join(lines)
 
 
 def format_status(job: Job, now: datetime) -> str:
-    if job.kind == "playlist":
-        return _playlist_status(job)
+    if job.kind in _REPORT_JOBS:
+        return _report_status(job)
     state = job.state.replace("_", " ")
     if job.state == "pausing" and job.pause_until:
         state = f"pausing until {_local(job.pause_until)} before the next upload"

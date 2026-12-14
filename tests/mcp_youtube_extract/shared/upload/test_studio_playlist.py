@@ -373,7 +373,7 @@ class SlowPlaylistPage:
         return type("L", (), {"first": type("F", (), {"wait_for": lambda self, state: None})()})()
 
     def evaluate(self, js):
-        return [f"https://www.youtube.com/watch?v={v}" for v in self.ids[:self.loaded]]
+        return [[f"https://www.youtube.com/watch?v={v}", f"Title {v}"] for v in self.ids[:self.loaded]]
 
     def wheel(self, dx, dy):
         if self.waits_since_wheel is None:

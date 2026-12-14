@@ -65,3 +65,26 @@ def test_description_says_the_media_file_is_not_replaced():
         tool.input_schema["properties"]
     )
     assert tool.input_schema["required"] == ["video_id"]
+
+
+def test_visibility_is_passed_through(fake_service):
+    out = edit_yt_video(video_id=VIDEO, visibility="Unlisted")
+    spec = fake_service.backend.edited[0]
+    assert spec.requested == ["visibility"] and spec.visibility == "unlisted" and spec.title is None
+    assert f"Entry 1 (video {VIDEO}): done" in out
+
+
+def test_visibility_with_other_fields(fake_service):
+    edit_yt_video(video_id=VIDEO, title="New", visibility="public")
+    assert fake_service.backend.edited[0].requested == ["title", "visibility"]
+
+
+def test_invalid_visibility_is_refused_before_a_job_exists(fake_service):
+    out = edit_yt_video(video_id=VIDEO, visibility="hidden")
+    assert out.startswith("Not edited") and "visibility 'hidden' must be one of: private, unlisted, public" in out
+    assert fake_service.backend.edited == [] and fake_service.store.all() == []
+
+
+def test_description_mentions_visibility():
+    tool = next(t for t in asyncio.run(app.list_tools()) if t.name == "edit_yt_video")
+    assert "visibility" in tool.input_schema["properties"] and "'unlisted'" in tool.description

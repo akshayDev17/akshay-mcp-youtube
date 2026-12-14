@@ -1,7 +1,7 @@
 """Edit an existing video in YouTube Studio, in the channel's browser profile.
 
-Title, description and thumbnail are set on the video's Details page and saved
-together; captions are uploaded from its Languages page ("Upload manual") in the
+Title, description, thumbnail and visibility are set on the video's Details page and
+saved together (visibility through the dialog its Visibility block opens); captions are uploaded from its Languages page ("Upload manual") in the
 video's own language. When captions are asked for, the video's language is checked
 before anything is saved; if it differs, nothing is changed. Otherwise each group runs
 on its own, so one group failing does not stop the other. Afterwards every changed
@@ -17,8 +17,20 @@ from ..logger import get_logger
 from . import session
 from .backend import UploadOutcome
 from .config import UploadConfig
-from .edit import EditSpec, edit_status, judge_edit
-from .studio import STUDIO_LANGUAGE_LABELS, StepFailed, save_evidence, studio_language_label
+from .edit import EditSpec, collapse_spaces, edit_status, judge_edit
+from .studio import (
+    STILL_CHECKING_ADVICE,
+    STUDIO_LANGUAGE_LABELS,
+    StepFailed,
+    StillChecking,
+    dismiss_still_checking,
+    raise_if_still_checking,
+    read_edit_page,
+    save_evidence,
+    studio_language_label,
+    visibility_word,
+    wait_until_saved,
+)
 
 logger = get_logger(__name__)
 
@@ -31,6 +43,9 @@ _TITLE_BOX = "#title-textarea #textbox"
 _DESCRIPTION_BOX = "#textbox[aria-label^='Tell viewers']"
 _THUMBNAIL_INPUT = "input#file-loader"
 _SAVE_BUTTON = "ytcp-button#save"
+_SAVED_JS = "() => document.querySelector('ytcp-button#save')?.hasAttribute('disabled') ?? true"
+_VISIBILITY_BLOCK = "ytcp-video-metadata-visibility"
+_VISIBILITY_DIALOG = "tp-yt-paper-dialog:has(ytcp-video-visibility-select)"
 _UPLOAD_CAPTIONS_BUTTON = "#upload-default-language-button"
 _EDIT_CAPTIONS_BUTTON = "#m2-editor-button"
 _CAPTIONS_UPLOAD_DIALOG = "ytve-captions-editor-upload-dialog"
@@ -43,8 +58,10 @@ _THUMBNAIL_SRC_JS = """() => {
     return img && img.src ? img.src : null;
 }"""
 _VIDEO_LANGUAGE = re.compile(r"Video language:\s*(.+)")
-_DETAILS_FIELDS = ("title", "description", "thumbnail")
+_DETAILS_FIELDS = ("title", "description", "thumbnail", "visibility")
 _UNCONFIRMED = "saved, but the read-back failed"
+_READBACK_POLLS = 4
+_READBACK_WAIT_MS = 3_000
 
 
 def edit_url(video_id: str) -> str:
@@ -117,7 +134,7 @@ class StudioEditor:
         if not fields:
             return
         self._step = "start"
-        touched_before = self.touched
+        touched_before, self.touched = self.touched, False
         try:
             run(page, fields)
         except Exception as error:
@@ -125,9 +142,11 @@ class StudioEditor:
             logger.warning(f"edit of {self.spec.video_id}: {reason}")
             self.evidence += save_evidence(page, self.config.failures_dir, f"edit {self._step}", self.now())
             if verdict is None:
-                verdict = "not applied" if self.touched == touched_before else "may not have applied"
+                verdict = "may not have applied" if self.touched else "not applied"
             for name in fields:
                 self.errors.setdefault(name, f"{verdict} ({reason})")
+        finally:
+            self.touched = self.touched or touched_before
 
     def _at(self, step: str) -> None:
         self._step = step
@@ -165,6 +184,13 @@ class StudioEditor:
                 arg=self.observed["thumbnail_before"],
                 timeout=_SAVE_TIMEOUT_MS,
             )
+        if "visibility" in fields:
+            self._at("set visibility")
+            try:
+                self._choose_visibility(page)
+            except StillChecking:
+                self._declined_while_checking(page, fields)
+                return
         self._at("save details")
         save = page.locator(_SAVE_BUTTON).first
         try:
@@ -178,9 +204,41 @@ class StudioEditor:
             return
         save.click()
         self.touched = True
-        page.wait_for_function(
-            "(el) => el.hasAttribute('disabled')", arg=save.element_handle(), timeout=_SAVE_TIMEOUT_MS
-        )
+        try:
+            wait_until_saved(page, _SAVED_JS, _SAVE_TIMEOUT_MS)
+        except StillChecking:
+            self._declined_while_checking(page, fields)
+
+    def _declined_while_checking(self, page, fields: list[str]) -> None:
+        """Studio would not publish yet ('we're still checking your content'). Keep the
+        evidence, close the dialog with 'Got it' (never 'Publish anyway'), then read the video
+        afresh: whatever it still shows is not applied, and a retry in a few minutes will work."""
+        self.touched = True  # nothing was saved, but the read-back below is what proves it
+        self.evidence += save_evidence(page, self.config.failures_dir, "edit still checking", self.now())
+        dismiss_still_checking(page)
+        check = page.context.new_page()  # the old page holds unsaved edits
+        try:
+            self._read_back_details(check, fields)
+        finally:
+            check.close()
+        for name in fields:
+            if self._details_differ([name]):
+                shown = f"; the video still shows {self.observed['visibility']}" if name == "visibility" else ""
+                self.errors.setdefault(name, f"not applied ({STILL_CHECKING_ADVICE}{shown})")
+
+    def _choose_visibility(self, page) -> None:
+        """Pick the visibility in the dialog the Visibility block opens, and close it with Done."""
+        block = page.locator(_VISIBILITY_BLOCK).first
+        block.click()
+        dialog = page.locator(_VISIBILITY_DIALOG).first
+        dialog.wait_for(state="visible")
+        dialog.locator(f"tp-yt-paper-radio-button[name='{self.spec.visibility.upper()}']").click()
+        dialog.locator("#save-button").click()
+        dialog.wait_for(state="hidden")
+        raise_if_still_checking(page)
+        shown = visibility_word(block.inner_text())
+        if shown != self.spec.visibility:
+            raise StepFailed(f"the Visibility block shows {shown}, expected {self.spec.visibility}")
 
     def _replace_text(self, page, selector: str, text: str) -> None:
         box = page.locator(selector).first
@@ -240,12 +298,30 @@ class StudioEditor:
     # -- read back ----------------------------------------------------------------
 
     def _read_back_details(self, page, fields: list[str]) -> None:
-        self._open_details(page)
-        self._at("read back details")
-        page.wait_for_timeout(2000)
-        self.observed["title"] = page.locator(_TITLE_BOX).first.inner_text().strip()
-        self.observed["description"] = page.locator(_DESCRIPTION_BOX).first.inner_text()
-        self.observed["thumbnail_after"] = page.evaluate(_THUMBNAIL_SRC_JS)
+        """Read the Details page afresh until it shows what was asked: Studio can take several
+        seconds to commit a save, and a read before then shows the old values."""
+        for attempt in range(_READBACK_POLLS):
+            self._open_details(page)
+            self._at("read back details")
+            page.wait_for_timeout(2000)
+            self.observed["title"] = page.locator(_TITLE_BOX).first.inner_text().strip()
+            self.observed["description"] = page.locator(_DESCRIPTION_BOX).first.inner_text()
+            self.observed["thumbnail_after"] = page.evaluate(_THUMBNAIL_SRC_JS)
+            if "visibility" in fields:
+                self.observed["visibility"] = read_edit_page(page)[1]
+            if not self._details_differ(fields) or attempt == _READBACK_POLLS - 1:
+                return
+            page.wait_for_timeout(_READBACK_WAIT_MS)
+
+    def _details_differ(self, fields: list[str]) -> bool:
+        """True while the read-back still shows an old value for a Details field that was changed."""
+        spec, seen = self.spec, self.observed
+        return any((
+            "title" in fields and collapse_spaces(seen["title"]) != collapse_spaces(spec.title),
+            "description" in fields and collapse_spaces(seen["description"]) != collapse_spaces(spec.description),
+            "thumbnail" in fields and seen["thumbnail_after"] == seen.get("thumbnail_before"),
+            "visibility" in fields and seen["visibility"] != spec.visibility,
+        ))
 
     def _read_back_captions(self, page, fields: list[str]) -> None:
         self._open_languages(page)

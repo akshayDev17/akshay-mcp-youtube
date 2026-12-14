@@ -1,4 +1,4 @@
-"""MCP tool: edit_yt_video — change an existing video's title, description, thumbnail or captions."""
+"""MCP tool: edit_yt_video — change an existing video's title, description, thumbnail, captions or visibility."""
 
 from datetime import datetime, timezone
 
@@ -16,18 +16,20 @@ logger = get_logger(__name__)
     description=(
         "Edit an existing video on one of the owner's configured YouTube channels, by video "
         "id. One call changes any combination of: title, description, thumbnail "
-        "(thumbnail_path: an absolute path to a PNG or JPG of at most 2 MB) and captions "
+        "(thumbnail_path: an absolute path to a PNG or JPG of at most 2 MB), captions "
         "(captions_path: an absolute path to an .srt or .vtt file, plus captions_language, "
-        "which must be the video's own language, e.g. 'en'). Fields you leave out are not "
-        "touched; description='' clears the description. Inputs are checked first, and "
-        "nothing is changed if any of them is invalid. After saving, every changed field is "
+        "which must be the video's own language, e.g. 'en') and visibility ('private', "
+        "'unlisted' or 'public'). Fields you leave out are not touched; description='' "
+        "clears the description. Inputs are checked first, and nothing is changed if any "
+        "of them is invalid. After saving, every changed field is "
         "read back from YouTube Studio and reported as applied or not: done (all applied), "
         "needs_attention (something did not apply or could not be confirmed) or failed "
         "(nothing on the video changed). The video file itself cannot be replaced: YouTube "
         "does not allow swapping an uploaded video's media in place, and this tool never "
-        "re-uploads or deletes a video. Visibility, schedule and playlists are not edited "
-        "here. `channel` is a configured name or channel id (default: the configured "
-        "default channel) and must own the video. Edits run one at a time with uploads; if "
+        "re-uploads or deletes a video (delete_yt_video does that). The publish schedule and "
+        "playlist membership are not edited here (edit_yt_playlist handles playlists). "
+        "`channel` is a configured name or channel id (default: the configured default "
+        "channel) and must own the video. Edits run one at a time with uploads; if "
         "the channel needs signing in, a browser window opens on the owner's machine. If "
         "the edit has not finished within the call, the reply gives a job id: check it with "
         "get_yt_upload_status."
@@ -41,6 +43,7 @@ def edit_yt_video(
     thumbnail_path: str | None = None,
     captions_path: str | None = None,
     captions_language: str | None = None,
+    visibility: str | None = None,
 ) -> str:
     """
     Edit one existing video.
@@ -53,6 +56,7 @@ def edit_yt_video(
         thumbnail_path: Absolute path of a new PNG or JPG thumbnail, at most 2 MB.
         captions_path: Absolute path of an .srt or .vtt caption file.
         captions_language: Language of the caption file, e.g. 'en'; required with captions_path.
+        visibility: 'private', 'unlisted' or 'public'.
     """
     params = {k: v for k, v in locals().items() if v is not None}
     logger.info(f"MCP tool called: edit_yt_video with {params}")

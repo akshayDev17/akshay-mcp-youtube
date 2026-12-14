@@ -53,6 +53,8 @@ def upload_yt_series(
                 job = runner.resume(resume_job_id)
             except KeyError:
                 return f"No upload job with id '{resume_job_id}'."
+            except ValueError as e:
+                return str(e)
             return f"Resumed upload job {job.job_id}.\n\n{format_status(job, now)}"
         if not videos:
             return "Nothing to upload: pass videos, a list of entries."

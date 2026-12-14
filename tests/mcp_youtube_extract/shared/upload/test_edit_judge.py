@@ -214,6 +214,20 @@ def test_read_back_runs_on_a_fresh_page_only_for_unfailed_fields(make, cfg):
     assert outcome.problems == ["captions not applied (upload captions: no file chooser)"]
 
 
+def test_captions_failing_after_their_publish_click_may_have_applied_after_a_details_save(make, cfg):
+    def captions_fail_after_publish(self, page, fields):
+        self._at("publish captions")
+        self.touched = True
+        raise RuntimeError("Timeout 60000ms exceeded.")
+
+    ed = editor(cfg, make("title", "captions"), _edit_details=publish_ok, _edit_captions=captions_fail_after_publish,
+                _read_back_details=lambda self, page, fields: self.observed.update({"title": "New title"}),
+                _read_back_captions=read_nothing)
+    outcome = ed.run(FakeContext())
+    assert outcome.status == "needs_attention" and outcome.applied == {"title": "New title"}
+    assert outcome.problems == ["captions may not have applied (publish captions: Timeout 60000ms exceeded.)"]
+
+
 def test_caption_language_mismatch_changes_nothing(make, cfg):
     calls = []
 
@@ -249,3 +263,47 @@ def test_languages_page_failure_still_edits_details(make, cfg):
     assert calls == [["title"]]
     assert outcome.status == "needs_attention" and outcome.applied == {"title": "New title"}
     assert outcome.problems == ["captions not applied (open the video's Languages page: Timeout 30000ms exceeded.)"]
+
+
+# -- visibility ----------------------------------------------------------------------
+
+
+def visibility_spec(cfg, visibility="unlisted"):
+    return EditSpec(channel=cfg.resolve_channel(None), video_id=VIDEO, visibility=visibility)
+
+
+def test_visibility_applied(cfg):
+    spec = visibility_spec(cfg)
+    applied, problems = judge_edit(spec, {"visibility": "unlisted"}, {})
+    assert applied == {"visibility": "unlisted"} and problems == []
+    assert edit_status(spec, applied, touched=True) == "done"
+
+
+def test_visibility_not_applied(cfg):
+    spec = visibility_spec(cfg, "public")
+    applied, problems = judge_edit(spec, {"visibility": "private"}, {})
+    assert applied == {}
+    assert problems == ["visibility not applied: Studio shows private, expected public"]
+    assert edit_status(spec, applied, touched=True) == "needs_attention"
+
+
+def test_scheduled_or_unread_visibility_is_not_applied(cfg):
+    spec = visibility_spec(cfg, "public")
+    assert judge_edit(spec, {"visibility": "scheduled"}, {})[1] == [
+        "visibility not applied: Studio shows scheduled, expected public"]
+    assert "no visibility" in judge_edit(spec, {}, {})[1][0]
+
+
+def test_visibility_error_overrides_observation(cfg):
+    spec = visibility_spec(cfg)
+    applied, problems = judge_edit(spec, {"visibility": "unlisted"}, {"visibility": "not applied (set visibility: timeout)"})
+    assert applied == {} and problems == ["visibility not applied (set visibility: timeout)"]
+    assert edit_status(spec, applied, touched=False) == "failed"
+
+
+def test_visibility_with_other_fields(make, cfg):
+    base = make("title")
+    spec = EditSpec(channel=base.channel, video_id=VIDEO, title="New title", visibility="private")
+    applied, problems = judge_edit(spec, {"title": "New title", "visibility": "unlisted"}, {})
+    assert list(applied) == ["title"] and problems[0].startswith("visibility not applied")
+    assert edit_status(spec, applied, touched=True) == "needs_attention"

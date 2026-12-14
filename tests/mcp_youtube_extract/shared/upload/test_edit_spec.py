@@ -116,7 +116,7 @@ def test_captions_rules(cfg, files):
 
 
 def test_unknown_field_and_channel(cfg):
-    assert "unknown field 'visibility'" in problems(cfg, title="T", visibility="private")
+    assert "unknown field 'publish_at'" in problems(cfg, title="T", publish_at="2026-12-25T10:00:00+00:00")
     assert any("unknown channel 'nope'" in p for p in problems(cfg, title="T", channel="nope"))
 
 
@@ -134,3 +134,37 @@ def test_first_caption_text():
     assert first_caption_text(VTT) == "Hello from VTT."
     assert first_caption_text("1\r\n00:00:01,000 --> 00:00:02,000\r\nCRLF  cue\r\n") == "CRLF cue"
     assert first_caption_text("no cues") == ""
+
+
+# -- visibility ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("raw,expected", [("Public ", "public"), ("UNLISTED", "unlisted"), ("private", "private")])
+def test_visibility_is_normalised(cfg, raw, expected):
+    spec = build_edit_spec({"video_id": VIDEO, "visibility": raw}, cfg).spec
+    assert spec.visibility == expected and spec.requested == ["visibility"]
+
+
+def test_invalid_visibility_is_refused(cfg):
+    found = problems(cfg, visibility="scheduled")
+    assert any("visibility 'scheduled' must be one of: private, unlisted, public" in p for p in found)
+    assert "visibility must be text" in problems(cfg, visibility=5)
+    assert any("must be one of" in p for p in problems(cfg, title="T", visibility=""))
+
+
+def test_visibility_alone_is_a_change(cfg):
+    result = build_edit_spec({"video_id": VIDEO, "visibility": "private"}, cfg)
+    assert result.problems == [] and result.spec.title is None
+
+
+def test_nothing_to_change_names_visibility(cfg):
+    assert any(p.startswith("nothing to change") and "visibility" in p for p in problems(cfg))
+
+
+def test_requested_order_puts_visibility_before_captions(cfg, files):
+    spec = build_edit_spec(
+        {"video_id": VIDEO, "visibility": "unlisted", "captions_path": files("c.srt", SRT), "captions_language": "en",
+         "thumbnail_path": files("t.png", PNG), "description": "D", "title": "T"},
+        cfg,
+    ).spec
+    assert spec.requested == ["title", "description", "thumbnail", "visibility", "captions"]
