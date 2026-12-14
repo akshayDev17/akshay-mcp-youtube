@@ -18,7 +18,19 @@ from . import session
 from .backend import UploadOutcome
 from .config import UploadConfig
 from .edit import EditSpec, collapse_spaces, edit_status, judge_edit
-from .studio import STUDIO_LANGUAGE_LABELS, StepFailed, read_edit_page, save_evidence, studio_language_label, visibility_word
+from .studio import (
+    STILL_CHECKING_ADVICE,
+    STUDIO_LANGUAGE_LABELS,
+    StepFailed,
+    StillChecking,
+    dismiss_still_checking,
+    raise_if_still_checking,
+    read_edit_page,
+    save_evidence,
+    studio_language_label,
+    visibility_word,
+    wait_until_saved,
+)
 
 logger = get_logger(__name__)
 
@@ -31,6 +43,7 @@ _TITLE_BOX = "#title-textarea #textbox"
 _DESCRIPTION_BOX = "#textbox[aria-label^='Tell viewers']"
 _THUMBNAIL_INPUT = "input#file-loader"
 _SAVE_BUTTON = "ytcp-button#save"
+_SAVED_JS = "() => document.querySelector('ytcp-button#save')?.hasAttribute('disabled') ?? true"
 _VISIBILITY_BLOCK = "ytcp-video-metadata-visibility"
 _VISIBILITY_DIALOG = "tp-yt-paper-dialog:has(ytcp-video-visibility-select)"
 _UPLOAD_CAPTIONS_BUTTON = "#upload-default-language-button"
@@ -171,7 +184,11 @@ class StudioEditor:
             )
         if "visibility" in fields:
             self._at("set visibility")
-            self._choose_visibility(page)
+            try:
+                self._choose_visibility(page)
+            except StillChecking:
+                self._declined_while_checking(page, fields)
+                return
         self._at("save details")
         save = page.locator(_SAVE_BUTTON).first
         try:
@@ -185,9 +202,27 @@ class StudioEditor:
             return
         save.click()
         self.touched = True
-        page.wait_for_function(
-            "(el) => el.hasAttribute('disabled')", arg=save.element_handle(), timeout=_SAVE_TIMEOUT_MS
-        )
+        try:
+            wait_until_saved(page, _SAVED_JS, _SAVE_TIMEOUT_MS)
+        except StillChecking:
+            self._declined_while_checking(page, fields)
+
+    def _declined_while_checking(self, page, fields: list[str]) -> None:
+        """Studio would not publish yet ('we're still checking your content'). Keep the
+        evidence, close the dialog with 'Got it' (never 'Publish anyway'), then read the video
+        afresh: whatever it still shows is not applied, and a retry in a few minutes will work."""
+        self.touched = True  # nothing was saved, but the read-back below is what proves it
+        self.evidence += save_evidence(page, self.config.failures_dir, "edit still checking", self.now())
+        dismiss_still_checking(page)
+        check = page.context.new_page()  # the old page holds unsaved edits
+        try:
+            self._read_back_details(check, fields)
+        finally:
+            check.close()
+        for name in fields:
+            if self._details_differ([name]):
+                shown = f"; the video still shows {self.observed['visibility']}" if name == "visibility" else ""
+                self.errors.setdefault(name, f"not applied ({STILL_CHECKING_ADVICE}{shown})")
 
     def _choose_visibility(self, page) -> None:
         """Pick the visibility in the dialog the Visibility block opens, and close it with Done."""
@@ -198,6 +233,7 @@ class StudioEditor:
         dialog.locator(f"tp-yt-paper-radio-button[name='{self.spec.visibility.upper()}']").click()
         dialog.locator("#save-button").click()
         dialog.wait_for(state="hidden")
+        raise_if_still_checking(page)
         shown = visibility_word(block.inner_text())
         if shown != self.spec.visibility:
             raise StepFailed(f"the Visibility block shows {shown}, expected {self.spec.visibility}")

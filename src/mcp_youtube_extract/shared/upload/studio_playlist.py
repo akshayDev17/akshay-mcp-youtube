@@ -28,7 +28,15 @@ from .playlist import (
     preview_problems,
     unread_names_problem,
 )
-from .studio import StepFailed, read_edit_page, save_evidence, visibility_word
+from .studio import (
+    StepFailed,
+    StillChecking,
+    dismiss_still_checking,
+    read_edit_page,
+    save_evidence,
+    visibility_word,
+    wait_until_saved,
+)
 
 logger = get_logger(__name__)
 
@@ -300,13 +308,18 @@ def close_picker(picker) -> None:
 
 def save_edit_page(page) -> None:
     page.locator("#save").first.click()
-    page.wait_for_function(
-        """() => {
-            const save = document.querySelector('#save');
-            return !save || save.hasAttribute('disabled') || save.getAttribute('aria-disabled') === 'true';
-        }""",
-        timeout=_STEP_TIMEOUT_MS,
-    )
+    try:
+        wait_until_saved(
+            page,
+            """() => {
+                const save = document.querySelector('#save');
+                return !save || save.hasAttribute('disabled') || save.getAttribute('aria-disabled') === 'true';
+            }""",
+            _STEP_TIMEOUT_MS,
+        )
+    except StillChecking:
+        dismiss_still_checking(page)  # 'Got it': the page is left unsaved
+        raise
 
 
 # -- reading the created playlist back --------------------------------------------

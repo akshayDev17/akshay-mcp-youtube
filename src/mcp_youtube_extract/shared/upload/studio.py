@@ -192,6 +192,52 @@ class StepFailed(Exception):
     pass
 
 
+# Studio's "We're still checking your content" dialog: it opens when a Save would publish a
+# video whose content checks have not finished, and offers 'Publish anyway' and 'Got it'.
+# Publishing early may get the video limited or removed, so only 'Got it' is ever clicked.
+STILL_CHECKING_TEXT = "still checking your content"
+STILL_CHECKING_ADVICE = (
+    "Studio is still checking this video's content and did not publish it; "
+    "retry in a few minutes (Studio says this usually takes a few minutes)"
+)
+_STILL_CHECKING_DIALOG = "tp-yt-paper-dialog, ytcp-dialog, [role=dialog]"
+_SAVE_POLL_MS = 500
+
+
+class StillChecking(StepFailed):
+    """Studio showed the 'still checking your content' dialog instead of saving."""
+
+    def __init__(self):
+        super().__init__(STILL_CHECKING_ADVICE)
+
+
+def still_checking_visible(page) -> bool:
+    return page.get_by_text(STILL_CHECKING_TEXT).first.is_visible()
+
+
+def raise_if_still_checking(page) -> None:
+    if still_checking_visible(page):
+        raise StillChecking()
+
+
+def dismiss_still_checking(page) -> None:
+    """Close the dialog with 'Got it'. Never 'Publish anyway': the video is left as it was."""
+    dialog = page.locator(_STILL_CHECKING_DIALOG).filter(has_text=STILL_CHECKING_TEXT).first
+    dialog.get_by_text("Got it", exact=True).click()
+    dialog.wait_for(state="hidden")
+
+
+def wait_until_saved(page, saved_js: str, timeout_ms: int) -> None:
+    """Wait until the page expression `saved_js` is true (Save is disabled again). Raises
+    StillChecking if Studio's dialog appears first, as it does when the save would publish."""
+    for _ in range(max(1, timeout_ms // _SAVE_POLL_MS)):
+        raise_if_still_checking(page)
+        if page.evaluate(saved_js):
+            return
+        page.wait_for_timeout(_SAVE_POLL_MS)
+    raise StepFailed(f"Studio did not finish saving within {timeout_ms // 1000}s")
+
+
 def visibility_word(text: str) -> str | None:
     """The visibility Studio's visibility block shows, as one lowercase word."""
     lowered = text.lower()

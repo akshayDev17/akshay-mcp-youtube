@@ -58,6 +58,17 @@ nothing; only a second call with `preview=false`, after the user confirms, delet
   from <playlist>", "Move to top", "Move to bottom"; these exist while the playlist is
   manually sorted).
 - Reading a watch page leaves for `about:blank` straight away so a preview does not add a view.
+- **"We're still checking your content".** A Save that would publish a video whose content
+  checks have not finished (seen right after an upload, with `visibility=public`) opens a
+  dialog with "Publish anyway" and "Got it", and the Save never completes (the button stays
+  enabled, so a plain wait for it to disable timed out after 60s). Save waits therefore poll
+  for the dialog as well (`wait_until_saved`, `StillChecking` in `studio.py`). The edit keeps
+  its evidence screenshot, clicks only "Got it" (never "Publish anyway"), reads the video from
+  a fresh page and reports every field that is not as asked as `needs_attention`: "Studio is
+  still checking this video's content and did not publish it; retry in a few minutes", plus
+  the visibility the video still shows. Observed live: a retry about four minutes later
+  succeeded. The same guard is on the Save of the video edit page used to add videos to a
+  playlist and on the playlist details Save.
 
 ## Live-test safety
 

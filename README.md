@@ -397,6 +397,17 @@ by this tool (`edit_yt_playlist` changes a playlist's videos).
 Setting a video public is not exercised by the live tests, because it would notify the
 channel's subscribers; it is covered by unit tests only.
 
+**"Still checking your content".** Right after an upload, Studio may refuse to publish
+(`visibility='public'`, or any save that would publish) and show a dialog, "We're still
+checking your content", offering "Publish anyway" and "Got it". The tools never click
+"Publish anyway", since a video published before its checks finish can be limited or
+removed. They close the dialog with "Got it", read the video afresh and report
+`needs_attention` with "Studio is still checking this video's content and did not publish
+it; retry in a few minutes", naming the visibility the video still shows. Nothing is
+changed; call the same edit again after a few minutes (checks usually finish in about
+four). The same guard covers the Save in `edit_yt_playlist` and `create_yt_playlist`
+(the video pages they save to add videos to a playlist, and the playlist's own details).
+
 ### Playlists
 
 `create_yt_playlist` creates a playlist on a configured channel through the same Studio

@@ -42,7 +42,15 @@ from .playlist_manage import (
     reorder_moves,
     resolve_playlist,
 )
-from .studio import StepFailed, read_edit_page, save_evidence, visibility_word
+from .studio import (
+    StepFailed,
+    StillChecking,
+    dismiss_still_checking,
+    read_edit_page,
+    save_evidence,
+    visibility_word,
+    wait_until_saved,
+)
 from .studio_playlist import (
     close_picker,
     first_line,
@@ -386,7 +394,11 @@ class PlaylistEditor:
         save.click()
         # The button is disabled again at once, and Studio takes several seconds to commit;
         # leaving the page before it has can lose the save, so wait until a fresh page shows it.
-        page.wait_for_function("(el) => el.hasAttribute('disabled')", arg=save.element_handle(), timeout=30_000)
+        try:
+            wait_until_saved(page, f"() => document.querySelector('{_SAVE_BUTTON}')?.hasAttribute('disabled') ?? true", 30_000)
+        except StillChecking:
+            dismiss_still_checking(page)  # 'Got it': nothing was saved
+            raise
         self._at("wait for the saved details to show")
         self._wait_details_saved(page)
 
