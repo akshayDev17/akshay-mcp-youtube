@@ -685,16 +685,36 @@ def test_a_playlist_that_still_shows_is_needs_attention_after_its_polls(monkeypa
     assert steps.watched == []
 
 
-def test_deleting_the_channels_only_playlist_is_done(monkeypatch, cfg):
-    steps = DeleteSteps(monkeypatch, make_info())
-
+def empty_playlists_list(monkeypatch, picker_names):
     def empty_list(page, channel):
         raise spm.NoPlaylists("Studio's Playlists list shows no playlists")
 
+    asked = []
+
+    def matching_names(page, video_id, name):
+        asked.append((video_id, name))
+        return picker_names
+
     monkeypatch.setattr(spm, "read_channel_playlists", empty_list)
+    monkeypatch.setattr(spm, "read_matching_names", matching_names)
+    return asked
+
+
+def test_deleting_the_channels_only_playlist_is_done_when_the_picker_lists_none(monkeypatch, cfg):
+    steps = DeleteSteps(monkeypatch, make_info())
+    asked = empty_playlists_list(monkeypatch, [])
     _, outcome = run_delete(DeletePage(), cfg)
     assert outcome.status == "done" and outcome.changed is True and outcome.problems == []
-    assert steps.watched == [A, B, C]
+    assert asked == [(A, "Course")] and steps.watched == [A, B, C]
+
+
+def test_an_empty_list_the_picker_contradicts_is_needs_attention(monkeypatch, cfg):
+    steps = DeleteSteps(monkeypatch, make_info())
+    empty_playlists_list(monkeypatch, ["Course"])
+    _, outcome = run_delete(DeletePage(), cfg)
+    assert outcome.status == "needs_attention" and outcome.changed is True
+    assert "still shows in the channel's Playlists" in outcome.problems[0]
+    assert steps.watched == []
 
 
 def test_polls_until_the_playlist_is_gone(monkeypatch, cfg):

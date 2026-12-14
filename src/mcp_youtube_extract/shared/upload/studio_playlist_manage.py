@@ -48,6 +48,7 @@ from .studio_playlist import (
     first_line,
     open_edit_page,
     open_picker,
+    read_matching_names,
     read_playlist_entries,
     read_video_facts,
     save_edit_page,
@@ -494,11 +495,7 @@ def _delete_steps(page, spec: PlaylistDeleteSpec, config: UploadConfig, now) -> 
         gone = False
         for _ in range(_SETTLE_POLLS):
             page.wait_for_timeout(_SETTLE_MS)
-            try:
-                remaining = read_channel_playlists(page, spec.channel)
-            except NoPlaylists:
-                remaining = []
-            if all(r.playlist_id != info.playlist_id for r in remaining):
+            if not _still_listed(page, spec.channel, info):
                 gone = True
                 break
         step = "check the videos remain"
@@ -523,6 +520,17 @@ def _delete_steps(page, spec: PlaylistDeleteSpec, config: UploadConfig, now) -> 
             problems=[f"the playlist is gone, but these of its videos no longer show on YouTube: {', '.join(missing)}"],
         )
     return info, ChangeOutcome(status="done", changed=True, applied=applied)
+
+
+def _still_listed(page, channel: Channel, info: PlaylistInfo) -> bool:
+    """Whether the playlist still shows in the channel's Playlists. When that list shows no
+    rows at all, only the video Playlists picker saying "No playlists available" counts as
+    the playlist being gone: an empty list can also be a slow or failed load."""
+    try:
+        return any(r.playlist_id == info.playlist_id for r in read_channel_playlists(page, channel))
+    except NoPlaylists:
+        video = next((v.video_id for v in info.videos if not _unavailable(v)), None)
+        return video is None or bool(read_matching_names(page, video, info.name))
 
 
 def _choose_delete(page) -> None:
