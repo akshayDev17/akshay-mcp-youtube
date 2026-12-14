@@ -19,14 +19,20 @@ from .backend import UploadOutcome
 from .config import UploadConfig
 from .edit import EditSpec, collapse_spaces, edit_status, judge_edit
 from .studio import (
+    DRAFT,
+    EDIT_DRAFT_TEXT,
+    SAVED,
     STILL_CHECKING_ADVICE,
     STUDIO_LANGUAGE_LABELS,
+    VISIBILITY_BLOCK,
     StepFailed,
     StillChecking,
     dismiss_still_checking,
+    is_draft_page,
     raise_if_still_checking,
     read_edit_page,
     save_evidence,
+    save_wizard,
     studio_language_label,
     visibility_word,
     wait_until_saved,
@@ -44,7 +50,7 @@ _DESCRIPTION_BOX = "#textbox[aria-label^='Tell viewers']"
 _THUMBNAIL_INPUT = "input#file-loader"
 _SAVE_BUTTON = "ytcp-button#save"
 _SAVED_JS = "() => document.querySelector('ytcp-button#save')?.hasAttribute('disabled') ?? true"
-_VISIBILITY_BLOCK = "ytcp-video-metadata-visibility"
+_WIZARD_STEPS = 4  # Details, Video elements, Checks, Visibility
 _VISIBILITY_DIALOG = "tp-yt-paper-dialog:has(ytcp-video-visibility-select)"
 _UPLOAD_CAPTIONS_BUTTON = "#upload-default-language-button"
 _EDIT_CAPTIONS_BUTTON = "#m2-editor-button"
@@ -62,6 +68,7 @@ _DETAILS_FIELDS = ("title", "description", "thumbnail", "visibility")
 _UNCONFIRMED = "saved, but the read-back failed"
 _READBACK_POLLS = 4
 _READBACK_WAIT_MS = 3_000
+_WIZARD_STEP_MS = 1_000
 
 
 def edit_url(video_id: str) -> str:
@@ -97,6 +104,8 @@ class StudioEditor:
         self.errors: dict[str, str] = {}
         self.evidence: list[str] = []
         self.observed: dict = {}
+        self.warnings: list[str] = []
+        self.draft = False  # the open Details page is an unfinished draft's
 
     def run(self, context) -> UploadOutcome:
         context.set_default_timeout(_STEP_TIMEOUT_MS)
@@ -125,6 +134,7 @@ class StudioEditor:
             studio_url=edit_url(video_id),
             applied=applied,
             problems=problems,
+            warnings=list(self.warnings),
             evidence=list(self.evidence),
         )
 
@@ -165,10 +175,24 @@ class StudioEditor:
                 f"Studio did not open video {self.spec.video_id} for channel '{self.spec.channel.name}'; "
                 "check the id and that the video belongs to this channel"
             ) from None
+        self.draft = is_draft_page(page)
 
     def _edit_details(self, page, fields: list[str]) -> None:
         self._open_details(page)
         self.observed["thumbnail_before"] = page.evaluate(_THUMBNAIL_SRC_JS)
+        visibility_set = False
+        if self.draft and "visibility" in fields:
+            if not self._finish_draft(page, fields):
+                return
+            visibility_set = True
+            if fields == ["visibility"]:
+                return  # the read-back at the end of the edit confirms it
+            self._open_details(page)  # now an ordinary video page
+        elif self.draft:
+            self.warnings.append(
+                "the video is an unfinished draft: its details were edited, but it is not published or "
+                "private yet; pass visibility to finish it"
+            )
         if "title" in fields:
             self._at("set title")
             self._replace_text(page, _TITLE_BOX, self.spec.title)
@@ -184,7 +208,7 @@ class StudioEditor:
                 arg=self.observed["thumbnail_before"],
                 timeout=_SAVE_TIMEOUT_MS,
             )
-        if "visibility" in fields:
+        if "visibility" in fields and not visibility_set:
             self._at("set visibility")
             try:
                 self._choose_visibility(page)
@@ -216,19 +240,54 @@ class StudioEditor:
         self.touched = True  # nothing was saved, but the read-back below is what proves it
         self.evidence += save_evidence(page, self.config.failures_dir, "edit still checking", self.now())
         dismiss_still_checking(page)
-        check = page.context.new_page()  # the old page holds unsaved edits
+        self._report_unapplied(page, fields)
+
+    def _report_unapplied(self, page, fields: list[str]) -> None:
+        """Read the video afresh (the old page may hold unsaved edits or an open wizard) and record
+        every field that still differs as not applied because Studio is still checking."""
+        check = page.context.new_page()
         try:
             self._read_back_details(check, fields)
         finally:
             check.close()
         for name in fields:
             if self._details_differ([name]):
-                shown = f"; the video still shows {self.observed['visibility']}" if name == "visibility" else ""
+                shown = ""
+                if name == "visibility":
+                    shown = (
+                        "; the video is still an unfinished draft"
+                        if self.observed["visibility"] == DRAFT
+                        else f"; the video still shows {self.observed['visibility']}"
+                    )
                 self.errors.setdefault(name, f"not applied ({STILL_CHECKING_ADVICE}{shown})")
+
+    def _finish_draft(self, page, fields: list[str]) -> bool:
+        """Finish an unfinished draft: Edit draft, walk the wizard to its Visibility step, choose
+        the visibility and Save (retrying while Studio is still checking, never 'Publish anyway').
+        True when the wizard accepted the Save; False when it did not, with the fields recorded."""
+        self._at("open the draft with Edit draft")
+        page.get_by_text(EDIT_DRAFT_TEXT, exact=True).first.click()
+        self._at("go to the draft's Visibility step")
+        radio = page.locator(f"tp-yt-paper-radio-button[name='{self.spec.visibility.upper()}']").first
+        for _ in range(_WIZARD_STEPS):
+            if radio.is_visible():
+                break
+            page.locator("#next-button").first.click()
+            page.wait_for_timeout(_WIZARD_STEP_MS)
+        radio.wait_for(state="visible")
+        self._at("set the draft's visibility")
+        radio.click()
+        self._at("save the draft")
+        self.touched = True
+        if save_wizard(page) == SAVED:
+            return True
+        self.evidence += save_evidence(page, self.config.failures_dir, "edit draft still checking", self.now())
+        self._report_unapplied(page, fields)
+        return False
 
     def _choose_visibility(self, page) -> None:
         """Pick the visibility in the dialog the Visibility block opens, and close it with Done."""
-        block = page.locator(_VISIBILITY_BLOCK).first
+        block = page.locator(VISIBILITY_BLOCK).first
         block.click()
         dialog = page.locator(_VISIBILITY_DIALOG).first
         dialog.wait_for(state="visible")

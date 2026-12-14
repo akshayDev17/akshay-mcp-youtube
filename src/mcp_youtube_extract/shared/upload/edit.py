@@ -263,6 +263,11 @@ def judge_edit(spec: EditSpec, observed: Mapping[str, Any], errors: Mapping[str,
             seen = observed.get("visibility")
             if seen == spec.visibility:
                 applied["visibility"] = spec.visibility
+            elif seen == "draft":
+                problems.append(
+                    f"visibility not applied: the video is an unfinished draft (its upload was never completed), "
+                    f"expected {spec.visibility}"
+                )
             else:
                 problems.append(f"visibility not applied: Studio shows {seen or 'no visibility'}, expected {spec.visibility}")
         elif name == "captions":

@@ -365,6 +365,20 @@ apply — never re-uploaded) or `failed` (nothing was created). Re-uploading the
 to the same channel within 24 hours is refused. If the server stops mid-job, the job is
 marked `interrupted`; `upload_yt_series(resume_job_id=…)` finishes it.
 
+**Uploads and "still checking your content".** Studio refuses to publish a just-uploaded
+video until its content checks finish, and answers the wizard's Save with the dialog
+described under [Editing a video](#editing-a-video). An upload never clicks "Publish
+anyway" and never leaves that dialog hanging. It closes the dialog with "Got it" and
+presses Save again every 25 seconds for up to 8 minutes, so a normal upload ends with the
+visibility asked for. If the checks outlast that, it saves the video as **private**
+instead, which publishes nothing and is never questioned, so the video is a complete
+private video and not an unfinished draft. The result is then `needs_attention`: the
+visibility is not listed under "Applied", and the problem says what the video is now
+(private, or, if even the private save was refused, an unfinished draft) and how to finish
+it: call `edit_yt_video` with the visibility in a few minutes (for a schedule, set it in
+Studio, since `edit_yt_video` cannot schedule). The read-back also names an unfinished
+draft as such, whatever the cause, rather than reporting an unreadable page.
+
 ### Editing a video
 
 `edit_yt_video` changes an existing video on a configured channel, by `video_id`. One
@@ -407,6 +421,19 @@ it; retry in a few minutes", naming the visibility the video still shows. Nothin
 changed; call the same edit again after a few minutes (checks usually finish in about
 four). The same guard covers the Save in `edit_yt_playlist` and `create_yt_playlist`
 (the video pages they save to add videos to a playlist, and the playlist's own details).
+
+**Drafts.** A video whose upload wizard was never finished is a draft. Its Video details
+page says "This video is in a draft state", has no Visibility control, and offers "Edit
+draft" instead. `edit_yt_video` recognises it. When `visibility` is asked for, it clicks
+"Edit draft", walks the wizard to its Visibility step, chooses the visibility and saves,
+with the same dialog rules as an upload (close it with "Got it", save again for up to 8
+minutes, then save as private). Any other fields in the same call are then edited as usual.
+If the draft cannot be finished it says so plainly: the video "is still an unfinished
+draft" (or "still shows private", when the private save went through), with the retry-later
+reason. Editing only a title, description or thumbnail on a
+draft is applied as before, with a warning that the video is still an unfinished draft.
+`delete_yt_video` opens drafts too; its preview shows the title, visibility `draft` and the
+views, and notes that the draft was never published.
 
 ### Playlists
 
