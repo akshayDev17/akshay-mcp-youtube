@@ -476,8 +476,8 @@ Only a second call with `preview=false`, made after the user confirms, deletes.
   already listed as `[Private video]` or `[Deleted video]` cannot be told apart and are not
   checked).
 
-Delete jobs are never resumed: an interrupted one is marked `interrupted`; check Studio and
-preview again.
+Delete jobs (and playlist edit jobs) are never resumed: an interrupted one is marked
+`interrupted`; check Studio and preview again.
 
 ### Live tests
 
