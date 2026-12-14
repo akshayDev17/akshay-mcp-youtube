@@ -425,6 +425,25 @@ def test_failure_before_a_click_is_not_applied_and_after_a_click_may_not_have(mo
     assert outcome.status == "needs_attention" and outcome.changed is True
 
 
+def test_a_group_that_fails_after_its_own_click_may_have_applied_whatever_ran_before(monkeypatch, cfg):
+    ed = Editor(monkeypatch, cfg, add_video_ids=[D], remove_video_ids=[A, C], fail={"_remove_videos": "x"},
+                touch=("_add_videos", "_remove_videos"))
+    fake_read_back(monkeypatch, [settings()], [[B, C, D]])
+    outcome = ed.run()
+    assert outcome.applied == {"videos added": D}
+    assert outcome.problems == ["remove videos may not have applied (_remove_videos step: x)"]
+    assert outcome.status == "needs_attention" and outcome.changed is True
+
+
+def test_a_group_that_fails_before_its_own_click_is_not_applied_after_an_earlier_change(monkeypatch, cfg):
+    ed = Editor(monkeypatch, cfg, add_video_ids=[D], remove_video_ids=[A], fail={"_remove_videos": "x"},
+                touch=("_add_videos",))
+    fake_read_back(monkeypatch, [settings()], [[A, B, C, D]])
+    outcome = ed.run()
+    assert outcome.problems == ["remove videos not applied (_remove_videos step: x)"]
+    assert outcome.status == "needs_attention" and outcome.changed is True
+
+
 def test_one_failed_group_does_not_stop_the_others(monkeypatch, cfg):
     ed = Editor(monkeypatch, cfg, name="New", remove_video_ids=[A], fail={"_remove_videos": "x"},
                 touch=("_edit_details",))
@@ -469,12 +488,22 @@ def test_nothing_to_read_back_when_every_group_failed(monkeypatch, cfg):
     assert outcome.status == "failed"
 
 
-def test_removing_every_video_reads_back_without_opening_the_playlist_page(monkeypatch, cfg):
+def test_removing_every_video_is_done_once_the_playlist_page_shows_none(monkeypatch, cfg):
     before = make_info(videos=((A, "Ta"),))
     ed = Editor(monkeypatch, cfg, before=before, remove_video_ids=[A], touch=("_remove_videos",))
-    state = fake_read_back(monkeypatch, [settings()], [[A]])  # would show A if it were read
+    state = fake_read_back(monkeypatch, [settings()], [[]])
     outcome = ed.run()
-    assert state["entries"] == 0 and outcome.status == "done"
+    assert state["entries"] == 1 and outcome.status == "done" and outcome.applied == {"videos removed": A}
+
+
+def test_a_removal_that_should_empty_the_playlist_but_did_not_is_a_problem(monkeypatch, cfg):
+    before = make_info(videos=((A, "Ta"),))
+    ed = Editor(monkeypatch, cfg, before=before, remove_video_ids=[A], touch=("_remove_videos",))
+    state = fake_read_back(monkeypatch, [settings()], [[A]])
+    outcome = ed.run()
+    assert state["entries"] == spm._SETTLE_POLLS
+    assert outcome.status == "needs_attention" and outcome.applied == {}
+    assert outcome.problems == [f"remove videos not applied: still in the playlist: {A}"]
 
 
 def test_added_video_missing_from_the_read_back_is_a_problem(monkeypatch, cfg):

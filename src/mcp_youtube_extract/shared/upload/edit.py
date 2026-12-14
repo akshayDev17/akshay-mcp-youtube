@@ -12,7 +12,7 @@ from typing import Any, Mapping
 
 from .backend import OutcomeStatus
 from .config import Channel, ConfigError, UploadConfig
-from .spec import DESCRIPTION_LIMIT, THUMBNAIL_LIMIT_BYTES, TITLE_LIMIT
+from .spec import DESCRIPTION_LIMIT, THUMBNAIL_LIMIT_BYTES, TITLE_LIMIT, VISIBILITIES
 from .studio import studio_language_label
 
 EDIT_FIELDS = (
@@ -21,7 +21,6 @@ EDIT_FIELDS = (
 )
 # The fields that change something on the video, in the order Studio applies them.
 CHANGE_FIELDS = ("title", "description", "thumbnail", "visibility", "captions")
-VIDEO_VISIBILITIES = ("private", "unlisted", "public")
 CAPTION_SUFFIXES = (".srt", ".vtt")
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -172,8 +171,8 @@ def build_edit_spec(params: Mapping[str, Any], config: UploadConfig) -> EditSpec
     visibility = given.get("visibility")
     if visibility is not None:
         visibility = visibility.strip().lower()
-        if visibility not in VIDEO_VISIBILITIES:
-            problems.append(f"visibility '{given['visibility']}' must be one of: {', '.join(VIDEO_VISIBILITIES)}")
+        if visibility not in VISIBILITIES:
+            problems.append(f"visibility '{given['visibility']}' must be one of: {', '.join(VISIBILITIES)}")
 
     thumbnail = None
     if "thumbnail_path" in given:

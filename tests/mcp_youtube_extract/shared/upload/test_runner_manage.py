@@ -135,6 +135,27 @@ def test_outcome_status_problems_and_evidence_reach_the_entry(run_job, kind):
     assert "half done" in entry.report and "/e/1.png" in entry.report
 
 
+@pytest.mark.parametrize("kind, may_have", [
+    ("video_delete", "the video may have been deleted"),
+    ("playlist_edit", "part of the edit may have applied"),
+    ("playlist_delete", "the playlist may have been deleted"),
+])
+def test_a_backend_call_that_raises_is_needs_attention_never_failed(run_job, kind, may_have):
+    class Raising(FakeBackend):
+        def raises(self, spec):
+            raise RuntimeError("browser has been closed")
+
+        delete_video = edit_playlist = delete_playlist = raises
+
+    final = run_job(kind, PARAMS[kind], Raising())
+    entry = final.entries[0]
+    assert entry.state == "needs_attention"
+    assert entry.problems == [f"internal error: browser has been closed; {may_have}, check Studio"]
+    text = format_status(final, NOW)
+    assert "needs attention (status: needs_attention)" in text and entry.problems[0] in text
+    assert "Not deleted" not in text and "Not edited" not in text and "not deleted" not in text
+
+
 @pytest.mark.parametrize("kind", PARAMS)
 def test_invalid_params_are_revalidated_before_studio(run_job, kind):
     params = {"video_id": "short"} if kind == "video_delete" else {"playlist": ""}

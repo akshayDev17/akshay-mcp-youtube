@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from ..logger import get_logger
-from .backend import Backend, UploadOutcome, failure_outcome
+from .backend import Backend, ChangeOutcome, UploadOutcome, failure_outcome
 from .config import UploadConfig
 from .edit import build_edit_spec
 from .jobs import Job, JobStore
@@ -34,6 +34,15 @@ DUPLICATE_WINDOW = timedelta(hours=24)
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _unconfirmed(job: Job, may_have: str, error: Exception) -> ChangeOutcome:
+    """The outcome of a delete or a playlist edit whose backend call raised: the channel may
+    have changed by then, so it is never 'failed'."""
+    logger.error(f"{job.kind.replace('_', ' ')} in job {job.job_id} raised", exc_info=True)
+    return ChangeOutcome(
+        status="needs_attention", changed=True, problems=[f"internal error: {error}; {may_have}, check Studio"]
+    )
 
 
 class JobRunner:
@@ -267,7 +276,10 @@ class JobRunner:
                 entry.state, entry.problems = ("failed" if problems else "done"), problems
                 entry.report = video_delete.format_preview(spec, details, problems)
             else:
-                outcome = self.backend.delete_video(spec)
+                try:
+                    outcome = self.backend.delete_video(spec)
+                except Exception as error:
+                    outcome = _unconfirmed(job, "the video may have been deleted", error)
                 entry.state, entry.problems, entry.evidence = outcome.status, outcome.problems, outcome.evidence
                 entry.report = video_delete.format_outcome(spec, outcome)
 
@@ -284,7 +296,10 @@ class JobRunner:
                 entry.state, entry.problems = ("failed" if preview.problems else "done"), preview.problems
                 entry.report = playlist_manage.format_edit_preview(spec, preview)
             else:
-                before, outcome = self.backend.edit_playlist(spec)
+                try:
+                    before, outcome = self.backend.edit_playlist(spec)
+                except Exception as error:
+                    before, outcome = None, _unconfirmed(job, "part of the edit may have applied", error)
                 entry.state, entry.problems, entry.evidence = outcome.status, outcome.problems, outcome.evidence
                 entry.report = playlist_manage.format_edit_outcome(spec, before, outcome)
 
@@ -301,7 +316,10 @@ class JobRunner:
                 entry.state, entry.problems = ("failed" if problems else "done"), problems
                 entry.report = playlist_manage.format_delete_preview(spec, info, problems)
             else:
-                info, outcome = self.backend.delete_playlist(spec)
+                try:
+                    info, outcome = self.backend.delete_playlist(spec)
+                except Exception as error:
+                    info, outcome = None, _unconfirmed(job, "the playlist may have been deleted", error)
                 entry.state, entry.problems, entry.evidence = outcome.status, outcome.problems, outcome.evidence
                 entry.report = playlist_manage.format_delete_outcome(spec, info, outcome)
 

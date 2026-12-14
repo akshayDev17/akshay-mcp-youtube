@@ -134,7 +134,7 @@ class StudioEditor:
         if not fields:
             return
         self._step = "start"
-        touched_before = self.touched
+        touched_before, self.touched = self.touched, False
         try:
             run(page, fields)
         except Exception as error:
@@ -142,9 +142,11 @@ class StudioEditor:
             logger.warning(f"edit of {self.spec.video_id}: {reason}")
             self.evidence += save_evidence(page, self.config.failures_dir, f"edit {self._step}", self.now())
             if verdict is None:
-                verdict = "not applied" if self.touched == touched_before else "may not have applied"
+                verdict = "may not have applied" if self.touched else "not applied"
             for name in fields:
                 self.errors.setdefault(name, f"{verdict} ({reason})")
+        finally:
+            self.touched = self.touched or touched_before
 
     def _at(self, step: str) -> None:
         self._step = step

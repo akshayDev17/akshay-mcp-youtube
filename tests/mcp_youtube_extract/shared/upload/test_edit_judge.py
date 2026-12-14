@@ -214,6 +214,20 @@ def test_read_back_runs_on_a_fresh_page_only_for_unfailed_fields(make, cfg):
     assert outcome.problems == ["captions not applied (upload captions: no file chooser)"]
 
 
+def test_captions_failing_after_their_publish_click_may_have_applied_after_a_details_save(make, cfg):
+    def captions_fail_after_publish(self, page, fields):
+        self._at("publish captions")
+        self.touched = True
+        raise RuntimeError("Timeout 60000ms exceeded.")
+
+    ed = editor(cfg, make("title", "captions"), _edit_details=publish_ok, _edit_captions=captions_fail_after_publish,
+                _read_back_details=lambda self, page, fields: self.observed.update({"title": "New title"}),
+                _read_back_captions=read_nothing)
+    outcome = ed.run(FakeContext())
+    assert outcome.status == "needs_attention" and outcome.applied == {"title": "New title"}
+    assert outcome.problems == ["captions may not have applied (publish captions: Timeout 60000ms exceeded.)"]
+
+
 def test_caption_language_mismatch_changes_nothing(make, cfg):
     calls = []
 

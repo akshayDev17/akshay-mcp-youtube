@@ -262,10 +262,10 @@ class PlaylistEditor:
 
     def _group(self, page, fields: list[str], run: Callable) -> None:
         """Run one group of steps; a failure is recorded against each of its fields, as
-        'not applied' if it came before any click that can change the playlist."""
+        'not applied' if it came before any click of this group that can change the playlist."""
         if not fields:
             return
-        touched_before = self.touched
+        touched_before, self.touched = self.touched, False
         self._step = "start"
         try:
             run(page)
@@ -273,9 +273,11 @@ class PlaylistEditor:
             reason = f"{self._step}: {first_line(error)}"
             logger.warning(f"edit of playlist {self.before.playlist_id}: {reason}")
             self.evidence += save_evidence(page, self.config.failures_dir, f"playlist edit {self._step}", self.now())
-            verdict = "not applied" if self.touched == touched_before else "may not have applied"
+            verdict = "may not have applied" if self.touched else "not applied"
             for name in fields:
                 self.errors.setdefault(name, f"{verdict} ({reason})")
+        finally:
+            self.touched = self.touched or touched_before
 
     def _at(self, step: str) -> None:
         self._step = step
@@ -442,7 +444,7 @@ class PlaylistEditor:
                 for _ in range(_SETTLE_POLLS):
                     observed = dict(read_playlist_settings(check, playlist_id))
                     wanted = len(self.spec.video_order or final_membership(self.spec, self.before))
-                    entries = read_playlist_entries(check, playlist_id, wanted) if wanted else []
+                    entries = read_playlist_entries(check, playlist_id, wanted)
                     observed["video_ids"] = [v for v, _ in entries]
                     _, problems = judge_playlist_edit(self.spec, self.before, observed, self.errors)
                     if not problems:
