@@ -448,7 +448,7 @@ id. One call can change any combination of:
 | Name | `name` | at most 150 characters, no `<` or `>`; a name another playlist of the channel already uses is refused |
 | Description | `description` | Studio playlists do have one; at most 5000 characters, no `<` or `>`; `""` clears it |
 | Visibility | `visibility` | `public`, `unlisted` or `private` |
-| Videos added | `add_video_ids` | the channel's own videos, appended to the end; a video already in the playlist is refused |
+| Videos added | `add_video_ids` | the channel's own videos, appended to the end; a video already in the playlist is refused, and so is any add while another playlist of the channel shares this playlist's name (rename one first) |
 | Videos removed | `remove_video_ids` | takes the video out of the playlist; the video itself is never deleted |
 | Order | `video_order` | the playlist's **full** list of video ids in the wanted order, counting the videos added and removed in the same call |
 

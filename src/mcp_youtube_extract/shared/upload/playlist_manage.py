@@ -262,6 +262,15 @@ def edit_problems(
     current = before.video_ids
     problems += [f"video {v} is already in the playlist" for v in spec.add_video_ids if v in current]
     problems += [f"video {v} is not in the playlist, so it cannot be removed" for v in spec.remove_video_ids if v not in current]
+    same_name = [
+        r.playlist_id for r in rows
+        if r.playlist_id != before.playlist_id and collapse_spaces(r.name) == collapse_spaces(before.name)
+    ]
+    if spec.add_video_ids and same_name:
+        problems.append(
+            f"the channel has another playlist named '{before.name}' ({', '.join(same_name)}); videos are added "
+            f"to a playlist by picking it by name, so rename one of them in a call of its own first"
+        )
     if spec.name is not None and any(
         r.playlist_id != before.playlist_id and collapse_spaces(r.name) == spec.name for r in rows
     ):

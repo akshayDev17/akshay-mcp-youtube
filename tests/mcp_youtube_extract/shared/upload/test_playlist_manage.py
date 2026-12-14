@@ -236,7 +236,8 @@ def plan_problems(cfg, rows=(), add_facts=(), **overrides):
 
 def test_a_clean_plan_has_no_problems(cfg):
     spec, _ = edit(cfg, name="New", add_video_ids=[D], remove_video_ids=[A], video_order=[D, B, C])
-    assert edit_problems(spec, info(), ROWS, facts(D)) == []
+    rows = [PlaylistRow(PL, "Course", "private", 3), *ROWS[1:]]
+    assert edit_problems(spec, info(), rows, facts(D)) == []
 
 
 def test_add_of_a_video_already_in_the_playlist(cfg):
@@ -266,6 +267,20 @@ def test_name_equal_to_its_own_current_name_is_not_a_collision(cfg):
 def test_name_collision_ignores_whitespace_in_listed_names(cfg):
     rows = [PlaylistRow("PLother", "  Taken ", None, 1)]
     assert len(plan_problems(cfg, rows=rows, name="Taken")) == 1
+
+
+def test_adding_videos_is_refused_while_another_playlist_shares_the_name(cfg):
+    rows = [PlaylistRow("PLfirst", " Course  ", None, 1), PlaylistRow(PL, "Course", None, 3)]
+    [problem] = plan_problems(cfg, rows=rows, add_facts=facts(D), add_video_ids=[D])
+    assert "another playlist named 'Course' (PLfirst)" in problem and "rename one of them" in problem
+    [problem] = plan_problems(cfg, rows=rows, add_facts=facts(D), add_video_ids=[D], name="Course 2")
+    assert "another playlist named 'Course' (PLfirst)" in problem
+
+
+def test_a_shared_name_stops_only_adding_videos(cfg):
+    rows = [PlaylistRow("PLfirst", "Course", None, 1), PlaylistRow(PL, "Course", None, 3)]
+    assert plan_problems(cfg, rows=rows, remove_video_ids=[A], video_order=[C, B]) == []
+    assert plan_problems(cfg, rows=rows, name="Course 2", description="d", visibility="public") == []
 
 
 def test_video_order_must_match_the_final_membership(cfg):
