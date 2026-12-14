@@ -27,7 +27,6 @@ from . import session
 from .backend import ChangeOutcome
 from .config import Channel, UploadConfig
 from .edit import collapse_spaces
-from .playlist import VideoFacts
 from .playlist_manage import (
     PlaylistDeleteSpec,
     PlaylistEditPreview,
