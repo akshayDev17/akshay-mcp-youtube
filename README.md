@@ -429,7 +429,8 @@ draft" instead. `edit_yt_video` recognises it. When `visibility` is asked for, i
 with the same dialog rules as an upload (close it with "Got it", save again for up to 8
 minutes, then save as private). Any other fields in the same call are then edited as usual.
 If the draft cannot be finished it says so plainly: the video "is still an unfinished
-draft", with the retry-later reason. Editing only a title, description or thumbnail on a
+draft" (or "still shows private", when the private save went through), with the retry-later
+reason. Editing only a title, description or thumbnail on a
 draft is applied as before, with a warning that the video is still an unfinished draft.
 `delete_yt_video` opens drafts too; its preview shows the title, visibility `draft` and the
 views, and notes that the draft was never published.
