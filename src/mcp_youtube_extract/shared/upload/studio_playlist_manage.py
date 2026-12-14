@@ -91,6 +91,10 @@ _ROWS_JS = """() => [...document.querySelectorAll('ytcp-playlist-row')].map(row 
 })"""
 
 
+class NoPlaylists(StepFailed):
+    """Studio's Playlists list shows no playlist rows."""
+
+
 def edit_page_url(playlist_id: str) -> str:
     return f"https://studio.youtube.com/playlist/{playlist_id}/edit"
 
@@ -105,7 +109,7 @@ def read_channel_playlists(page, channel: Channel) -> list[PlaylistRow]:
     try:
         page.locator("ytcp-playlist-row").first.wait_for(state="visible")
     except Exception:
-        raise StepFailed("Studio's Playlists list shows no playlists") from None
+        raise NoPlaylists("Studio's Playlists list shows no playlists") from None
     rows: list[PlaylistRow] = []
     for _ in range(_LIST_PAGES):
         page.wait_for_timeout(1000)
@@ -490,7 +494,11 @@ def _delete_steps(page, spec: PlaylistDeleteSpec, config: UploadConfig, now) -> 
         gone = False
         for _ in range(_SETTLE_POLLS):
             page.wait_for_timeout(_SETTLE_MS)
-            if all(r.playlist_id != info.playlist_id for r in read_channel_playlists(page, spec.channel)):
+            try:
+                remaining = read_channel_playlists(page, spec.channel)
+            except NoPlaylists:
+                remaining = []
+            if all(r.playlist_id != info.playlist_id for r in remaining):
                 gone = True
                 break
         step = "check the videos remain"

@@ -685,6 +685,18 @@ def test_a_playlist_that_still_shows_is_needs_attention_after_its_polls(monkeypa
     assert steps.watched == []
 
 
+def test_deleting_the_channels_only_playlist_is_done(monkeypatch, cfg):
+    steps = DeleteSteps(monkeypatch, make_info())
+
+    def empty_list(page, channel):
+        raise spm.NoPlaylists("Studio's Playlists list shows no playlists")
+
+    monkeypatch.setattr(spm, "read_channel_playlists", empty_list)
+    _, outcome = run_delete(DeletePage(), cfg)
+    assert outcome.status == "done" and outcome.changed is True and outcome.problems == []
+    assert steps.watched == [A, B, C]
+
+
 def test_polls_until_the_playlist_is_gone(monkeypatch, cfg):
     steps = DeleteSteps(monkeypatch, make_info(), gone_after=2)
     _, outcome = run_delete(DeletePage(), cfg)

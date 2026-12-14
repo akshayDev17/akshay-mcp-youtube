@@ -269,7 +269,8 @@ class StudioEditor:
             self.observed["title"] = page.locator(_TITLE_BOX).first.inner_text().strip()
             self.observed["description"] = page.locator(_DESCRIPTION_BOX).first.inner_text()
             self.observed["thumbnail_after"] = page.evaluate(_THUMBNAIL_SRC_JS)
-            self.observed["visibility"] = read_edit_page(page)[1]
+            if "visibility" in fields:
+                self.observed["visibility"] = read_edit_page(page)[1]
             if not self._details_differ(fields) or attempt == _READBACK_POLLS - 1:
                 return
             page.wait_for_timeout(_READBACK_WAIT_MS)
